@@ -1,5 +1,6 @@
 name: Midjourney channel
 on:
+  workflow_dispatch:
   push:
     branches: [release]
 permissions:
