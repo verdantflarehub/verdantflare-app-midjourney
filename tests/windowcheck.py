@@ -28,8 +28,16 @@ def launch(root, account):
 def focus(account, count=1):
     result = subprocess.run(
         ["/opt/midjourney/runtime/desktop-focus.sh", account],
-        check=True, capture_output=True, text=True, timeout=15,
+        check=False, capture_output=True, text=True, timeout=15,
     )
+    if result.returncode != 0:
+        wl = subprocess.run(["wmctrl", "-lx"], check=False, capture_output=True, text=True)
+        print("DEBUG wmctrl -lx:\n" + wl.stdout + wl.stderr, flush=True)
+        for line in wl.stdout.splitlines():
+            wid = line.split()[0]
+            xp = subprocess.run(["xprop", "-id", wid, "WM_CLASS"], check=False, capture_output=True, text=True)
+            print(f"DEBUG xprop {wid}: {xp.stdout.strip()}", flush=True)
+        raise AssertionError(f"desktop-focus.sh {account} failed rc={result.returncode} out={result.stdout!r} err={result.stderr!r}")
     assert result.stdout.strip() == f"focused mj-{account} windows={count}"
 
 
