@@ -113,26 +113,21 @@ func (s *Service) Execution(a Auth) http.Handler {
 		}
 		JSON(w, 200, c)
 	})
-	read := func(byKey bool) http.HandlerFunc {
-		return func(w http.ResponseWriter, r *http.Request) {
-			id := r.PathValue("id")
-			c, e := s.Get(r.Context(), id, byKey)
-			if e != nil {
-				WriteError(w, failure("call_not_found", 404), false)
-				return
-			}
-			JSON(w, 200, c)
+	readCall := func(w http.ResponseWriter, r *http.Request, id string, byKey bool) {
+		c, e := s.Get(r.Context(), id, byKey)
+		if e != nil {
+			WriteError(w, failure("call_not_found", 404), false)
+			return
 		}
+		JSON(w, 200, c)
 	}
-	mux.HandleFunc("GET /v1/calls/by-idempotency/{id}", read(true))
-	mux.HandleFunc("GET /v1/calls/{id}", read(false))
-	mux.HandleFunc("GET /v1/calls/{id}/result", func(w http.ResponseWriter, r *http.Request) {
+	readResult := func(w http.ResponseWriter, r *http.Request, id string) {
 		i, e := strconv.Atoi(r.URL.Query().Get("index"))
 		if e != nil || i < 1 || i > 4 {
 			WriteError(w, failure("invalid_field", 422), false)
 			return
 		}
-		c, e := s.Get(r.Context(), r.PathValue("id"), false)
+		c, e := s.Get(r.Context(), id, false)
 		if e != nil {
 			WriteError(w, failure("call_not_found", 404), false)
 			return
@@ -163,6 +158,22 @@ func (s *Service) Execution(a Auth) http.Handler {
 		w.Header().Set("Content-Type", c.Outputs[i-1].MIME)
 		w.Header().Set("X-Content-SHA256", c.Outputs[i-1].SHA256)
 		w.Write(b)
+	}
+	mux.HandleFunc("GET /v1/calls/{rest...}", func(w http.ResponseWriter, r *http.Request) {
+		rest := strings.TrimPrefix(r.PathValue("rest"), "/")
+		if key, ok := strings.CutPrefix(rest, "by-idempotency/"); ok && key != "" && !strings.Contains(key, "/") {
+			readCall(w, r, key, true)
+			return
+		}
+		if id, ok := strings.CutSuffix(rest, "/result"); ok && id != "" && !strings.Contains(id, "/") {
+			readResult(w, r, id)
+			return
+		}
+		if rest != "" && !strings.Contains(rest, "/") {
+			readCall(w, r, rest, false)
+			return
+		}
+		WriteError(w, failure("call_not_found", 404), false)
 	})
 	mux.HandleFunc("GET /v1/account", func(w http.ResponseWriter, r *http.Request) {
 		var accounts []map[string]any
