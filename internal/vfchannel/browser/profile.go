@@ -15,6 +15,9 @@ import (
 var fingerprintMu sync.Mutex
 
 func validFingerprint(f Fingerprint) bool {
+	if f.OS == "linux" && f.Vendor == "Intel" && f.Renderer == "Mesa Intel(R) UHD Graphics" {
+		return false
+	}
 	return f.OS != "" && f.Width > 0 && f.Height > 0 && f.Locale != "" && f.Timezone != "" && f.Vendor != "" && f.Renderer != "" && len(f.Fonts) > 0
 }
 func atomicProfileFile(path string, b []byte) error {
