@@ -24,6 +24,7 @@ RUN python3 -m venv /opt/camoufox/venv \
     && chown -R root:root /opt/camoufox && chmod -R a+rX,go-w /opt/camoufox
 RUN useradd --uid 1000 --create-home --shell /bin/bash app \
     && mkdir -p /data/midjourney /run/midjourney /home/app/.cache \
+    && ln -s /opt/camoufox/cache/camoufox /home/app/.cache/camoufox \
     && chown -R app:app /data/midjourney /run/midjourney /home/app
 ENV HOME=/home/app DISPLAY=:1 PYTHONDONTWRITEBYTECODE=1 \
     GOMOUFOX_PYTHON=/opt/camoufox/venv/bin/python \
