@@ -5,7 +5,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: midjourney-release
+  group: midjourney-release-v2
   cancel-in-progress: false
 jobs:
   build:
