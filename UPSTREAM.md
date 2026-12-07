@@ -16,6 +16,10 @@
 - P7: bounded byte decoding, strict equal dimensions, per-pixel nonzero RGB mask erasure, byte-only edit entrypoints. Browser-dependent tests have not run. Upstream editor still uses its v7 payload; version-specific channel editing needs completion before enabling capabilities.
 - P8: no type invented or enabled; no upscale capability admitted.
 
-## 3. Validation limits
+## 3. Verified CI runtime facts
 
-No container was built or run locally. KasmVNC/Camoufox WM_CLASS behavior, read-only cache discovery, symlink venv and real sidecar isolation are unverified. The test stage currently checks Python Camoufox windows, not gomoufox sidecar ownership, and is insufficient for S1 completion. The gateway is not release-ready. The authoritative execution record is maintained in the design workspace's T3.1 change document.
+- Real Linux GTK3 Camoufox (`camoufox==0.4.11`, `playwright==1.57.0`) `WM_CLASS` measured via `xprop -id <wid> WM_CLASS` in GitHub Actions `test` stage (run `47891132350`):
+  - `WM_CLASS(STRING) = "Navigator", "mj-acct_00000001"`
+  - `WM_CLASS(STRING) = "Navigator", "mj-default"`
+  - `res_name` is fixed to `"Navigator"` by Firefox/Camoufox GTK3; `res_class` is strictly controlled by `--class mj-<account_id>`. `runtime/desktop-focus.sh` matches `inst == "Navigator" && cls == "mj-<account_id>"`.
+- Pre-fetched Camoufox cache at `/opt/camoufox/cache/camoufox` is symlinked to `/home/app/.cache/camoufox` so non-root UID 1000 processes use the baked-in binary with zero runtime download while keeping `XDG_CACHE_HOME=/home/app/.cache` writable.

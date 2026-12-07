@@ -45,11 +45,11 @@ async def main():
     with tempfile.TemporaryDirectory() as directory:
         root = pathlib.Path(directory)
         async with launch(root, "acct_00000001") as b:
-            bpage = await b.new_page()
+            bpage = b.pages[0] if b.pages else await b.new_page()
             started = time.monotonic()
             for _ in range(3):
                 async with launch(root, "default") as a:
-                    apage = await a.new_page()
+                    apage = a.pages[0] if a.pages else await a.new_page()
                     assert await apage.evaluate("1+1") == 2
                     focus("default")
                     focus("acct_00000001")
