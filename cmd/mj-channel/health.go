@@ -78,7 +78,9 @@ func (r *channelRuntime) inspect(ctx context.Context, a store.Account, b slots.B
 func (r *channelRuntime) refresh(ctx context.Context, a store.Account, b slots.Browser) error {
 	cached, err := r.inspect(ctx, a, b)
 	if err != nil {
-		if reason := classifyHealth(err); reason != "" {
+		reason := classifyHealth(err)
+		fmt.Fprintf(os.Stderr, "midjourney slot %s health refresh failed (%s): %v\n", a.ID, reason, err)
+		if reason != "" {
 			_ = r.service.Store.PauseEvent(ctx, a.ID, reason, false, false)
 		}
 		return err

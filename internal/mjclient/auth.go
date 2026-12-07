@@ -179,11 +179,22 @@ const idbRefreshJS = `async () => {
   });
   let db;
   try { db = await open(); } catch (e) { return ""; }
-  const rows = await new Promise((res, rej) => {
-    const ga = db.transaction('firebaseLocalStorage', 'readonly')
-      .objectStore('firebaseLocalStorage').getAll();
-    ga.onsuccess = () => res(ga.result); ga.onerror = () => rej(ga.error);
-  });
+  if (!db.objectStoreNames || !db.objectStoreNames.contains('firebaseLocalStorage')) {
+    try { db.close(); } catch (e) {}
+    return "";
+  }
+  let rows = [];
+  try {
+    rows = await new Promise((res, rej) => {
+      const ga = db.transaction('firebaseLocalStorage', 'readonly')
+        .objectStore('firebaseLocalStorage').getAll();
+      ga.onsuccess = () => res(ga.result); ga.onerror = () => rej(ga.error);
+    });
+  } catch (e) {
+    try { db.close(); } catch (e2) {}
+    return "";
+  }
+  try { db.close(); } catch (e) {}
   for (const row of rows) {
     const v = (row && row.value) ? row.value : row;
     const u = (v && v.value) ? v.value : v;
