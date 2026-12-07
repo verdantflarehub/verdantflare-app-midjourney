@@ -1,0 +1,128 @@
+package server
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"github.com/ehmo/mj/internal/vfchannel/media"
+	"image"
+	"image/png"
+	"os"
+	"path/filepath"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+type fakeWorker struct {
+	submits   atomic.Int32
+	downloads atomic.Int32
+	err       error
+}
+
+func (w *fakeWorker) Submit(context.Context, Request) (string, int, error) {
+	w.submits.Add(1)
+	if w.err != nil {
+		return "", 0, w.err
+	}
+	return "job", 200, nil
+}
+func (w *fakeWorker) Poll(context.Context, string) (string, error) { return "succeeded", nil }
+func (w *fakeWorker) Download(context.Context, string) ([][]byte, error) {
+	w.downloads.Add(1)
+	var b bytes.Buffer
+	_ = png.Encode(&b, image.NewRGBA(image.Rect(0, 0, 2, 2)))
+	return [][]byte{b.Bytes(), b.Bytes(), b.Bytes(), b.Bytes()}, nil
+}
+func (w *fakeWorker) VerifyJob(context.Context, string) error { return nil }
+func TestWorkerDurableResultAndRecovery(t *testing.T) {
+	s := fixture(t)
+	s.Root = t.TempDir()
+	ctx := context.Background()
+	w := &fakeWorker{}
+	c, err := s.Submit(ctx, request("worker"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		if err = s.StepAccount(ctx, "default", w); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c, err = s.Get(ctx, c.ID, false)
+	if err != nil || c.State != "succeeded" || len(c.Outputs) != 4 {
+		t.Fatal(c, err)
+	}
+	dir, _ := media.Dir(s.Root, c.ID)
+	if err = os.Remove(filepath.Join(dir, "1.png")); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.RestoreOutputs(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.StepAccount(ctx, "default", w); err != nil {
+		t.Fatal(err)
+	}
+	c, err = s.Get(ctx, c.ID, false)
+	if err != nil || c.State != "succeeded" || w.submits.Load() != 1 || w.downloads.Load() != 2 {
+		t.Fatal(c, err, w.submits.Load(), w.downloads.Load())
+	}
+}
+func TestWorkerUnknownNeverResubmits(t *testing.T) {
+	s := fixture(t)
+	s.Root = t.TempDir()
+	ctx := context.Background()
+	w := &fakeWorker{err: errors.New("connection lost")}
+	c, err := s.Submit(ctx, request("unknown"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.StepAccount(ctx, "default", w); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.Store.Recover(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.StepAccount(ctx, "default", w); err != nil {
+		t.Fatal(err)
+	}
+	c, err = s.Get(ctx, c.ID, false)
+	if err != nil || c.State != "acceptance_unknown" || c.Accepted != nil || w.submits.Load() != 1 {
+		t.Fatal(c, err)
+	}
+}
+func TestClaimRefusesReassignedAccount(t *testing.T) {
+	s := fixture(t)
+	ctx := context.Background()
+	c, err := s.Submit(ctx, request("claim"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.claimAccount(ctx, c.ID, "acct_12345678", time.Now()); err == nil {
+		t.Fatal("foreign account claimed")
+	}
+	c, err = s.Get(ctx, c.ID, false)
+	if err != nil || c.State != "queued" {
+		t.Fatal(c, err)
+	}
+}
+func TestInputsBelongToCall(t *testing.T) {
+	s := fixture(t)
+	s.Root = t.TempDir()
+	ctx := context.Background()
+	w := &fakeWorker{}
+	images, _ := w.Download(ctx, "")
+	r := request("inputs")
+	r.Inputs = []Input{{Role: "source", Ordinal: 0, Bytes: images[0]}}
+	c, err := s.Submit(ctx, r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restored, err := s.loadRequest(ctx, c.ID)
+	if err != nil || len(restored.Inputs) != 1 || !bytes.Equal(restored.Inputs[0].Bytes, images[0]) {
+		t.Fatal(restored, err)
+	}
+	if _, err = os.Stat(filepath.Join(s.Root, "accounts", "default", "inputs")); !os.IsNotExist(err) {
+		t.Fatal("input stored under account")
+	}
+}

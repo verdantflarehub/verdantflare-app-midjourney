@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Midjourney · 会员渠道</title>
+    <link rel="stylesheet" href="./dashboard.css" />
+    <script src="./dashboard.js" defer></script>
+  </head>
+  <body>
+    <div class="shell">
+      <main class="main">
+        <nav
+          class="breadcrumb"
+          id="breadcrumb"
+          hidden
+          aria-label="应用内路径"
+        ></nav>
+        <header class="page-head">
+          <h1 id="page-title">Midjourney</h1>
+          <div class="actions" id="head-actions"></div>
+        </header>
+        <nav class="tabs" id="tabs">
+          <a href="#/apps/midjourney/">账号</a
+          ><a href="#/apps/midjourney/calls">调用记录</a
+          ><a href="#/apps/midjourney/audit">审计日志</a
+          ><a href="#/apps/midjourney/models">模型目录</a>
+        </nav>
+        <p id="notice" role="status" aria-live="polite"></p>
+        <section id="view"></section>
+      </main>
+    </div>
+    <dialog id="acct-dialog">
+      <form id="account-form">
+        <h3 id="dlg-title">新增账号</h3>
+        <label class="field"
+          >账号名称<input id="f-label" required maxlength="200"
+        /></label>
+        <label class="field"
+          >调度优先级<input
+            id="f-priority"
+            type="number"
+            min="1"
+            max="999"
+            value="100"
+            required
+        /></label>
+        <label class="field"
+          >独立出口代理<input
+            id="f-proxy"
+            placeholder="留空使用默认出口"
+          /><small>编辑出口请进入账号详情，先暂停且结清未决任务。</small></label
+        >
+        <label class="field"
+          >启用状态<select id="f-enabled">
+            <option value="true">启用</option>
+            <option value="false">停用</option>
+          </select></label
+        >
+        <div class="actions">
+          <button class="btn" type="button" id="cancel-dialog">取消</button
+          ><button class="btn primary" type="submit">保存</button>
+        </div>
+        <p id="dialog-error" role="alert"></p>
+      </form>
+    </dialog>
+  </body>
+</html>

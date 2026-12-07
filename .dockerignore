@@ -1,0 +1,6 @@
+.git
+.tmp
+**/*.log
+**/*.db
+**/*.exe
+**/__pycache__

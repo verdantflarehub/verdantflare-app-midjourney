@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<openbox_config xmlns="http://openbox.org/3.4/rc">
+  <focus><focusNew>no</focusNew><followMouse>no</followMouse></focus>
+  <applications><application class="mj-*"><maximized>yes</maximized><decor>no</decor><focus>no</focus></application></applications>
+</openbox_config>

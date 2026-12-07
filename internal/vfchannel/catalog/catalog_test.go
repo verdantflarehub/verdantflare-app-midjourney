@@ -1,0 +1,68 @@
+package catalog
+
+import (
+	"context"
+	"encoding/json"
+	"github.com/ehmo/mj/internal/vfchannel/server"
+	"github.com/ehmo/mj/internal/vfchannel/store"
+	"path/filepath"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+func TestCanonicalRFCVectors(t *testing.T) {
+	got, err := Canonical([]byte(`{"z":1e-7,"a":1.0,"html":"<>&","zero":-0,"small":0.000001}`))
+	if err != nil || string(got) != `{"a":1,"html":"<>&","small":0.000001,"z":1e-7,"zero":0}` {
+		t.Fatal(string(got), err)
+	}
+	for _, bad := range []string{`{"a":1,"a":2}`, `{"x":"\ud800"}`, `{"x":1e999}`} {
+		if _, err = Canonical([]byte(bad)); err == nil {
+			t.Fatal("invalid JSON accepted", bad)
+		}
+	}
+}
+func TestValidationQuotaConcurrentAndRestart(t *testing.T) {
+	now := time.Now().UTC()
+	v := Validation{Capabilities: []string{"mj.v8_2.generate"}, ProjectIDs: []string{"project"}, MaxCalls: 3, ExpiresAt: now.Add(time.Hour), Speed: "relax"}
+	raw, _ := json.Marshal(v)
+	c := Catalog{Capabilities: []Capability{{ID: "mj.v8_2.generate", Model: "midjourney-v8.2", Operation: "image.generate", State: "adapter_connected_unverified"}}, Validation: ParseValidation(string(raw), now)}
+	if c.Validation.Digest == "" {
+		t.Fatal("validation closed")
+	}
+	path := filepath.Join(t.TempDir(), "channel.db")
+	db, err := store.Open(context.Background(), path, "org")
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := server.Request{Capability: "mj.v8_2.generate", Model: "midjourney-v8.2", Project: "project", Validation: true, Digest: c.Validation.Digest, Parameters: map[string]any{"speed": "relax"}}
+	var accepted atomic.Int32
+	var wg sync.WaitGroup
+	for i := 0; i < 10; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if db.Write(context.Background(), func(tx *store.Tx) error { return c.Gate(tx, req) }) == nil {
+				accepted.Add(1)
+			}
+		}()
+	}
+	wg.Wait()
+	if accepted.Load() != 3 {
+		t.Fatal(accepted.Load())
+	}
+	db.DB.Close()
+	db, err = store.Open(context.Background(), path, "org")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.DB.Close()
+	if err = db.Write(context.Background(), func(tx *store.Tx) error { return c.Gate(tx, req) }); err == nil {
+		t.Fatal("quota reset on restart")
+	}
+	req.Digest = "mismatch"
+	if err = db.Write(context.Background(), func(tx *store.Tx) error { return c.Gate(tx, req) }); err == nil {
+		t.Fatal("digest mismatch accepted")
+	}
+}

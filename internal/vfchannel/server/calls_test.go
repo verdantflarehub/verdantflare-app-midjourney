@@ -1,0 +1,135 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"github.com/ehmo/mj/internal/vfchannel/store"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"sync"
+	"testing"
+	"time"
+)
+
+func fixture(t *testing.T) *Service {
+	t.Helper()
+	db, e := store.Open(context.Background(), filepath.Join(t.TempDir(), "channel.db"), "org")
+	if e != nil {
+		t.Fatal(e)
+	}
+	t.Cleanup(func() { db.DB.Close() })
+	if _, e = db.DB.Exec(`UPDATE accounts SET cached_json='{"mj_user_id":"test","can_relax":true}'`); e != nil {
+		t.Fatal(e)
+	}
+	return &Service{Store: db, Ready: func(string) bool { return true }, Admission: func(*store.Tx, Request) error { return nil }}
+}
+func request(key string) Request {
+	return Request{Organization: "org", Project: "project", User: "user", Task: "task", Key: key, Capability: "mj.v8_2.generate", Model: "midjourney-v8.2", Parameters: map[string]any{"prompt": "test"}}
+}
+func TestIdempotencyBeforeAdmission(t *testing.T) {
+	s := fixture(t)
+	ctx := context.Background()
+	first, e := s.Submit(ctx, request("key"))
+	if e != nil {
+		t.Fatal(e)
+	}
+	s.Draining.Store(true)
+	s.Admission = nil
+	var wg sync.WaitGroup
+	for i := 0; i < 10; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			c, e := s.Submit(ctx, request("key"))
+			if e != nil || c.ID != first.ID || c.Account != first.Account {
+				t.Error(c, e)
+			}
+		}()
+	}
+	wg.Wait()
+	if _, e = s.Submit(ctx, request("new")); e == nil {
+		t.Fatal("draining accepted")
+	}
+	changed := request("key")
+	changed.Project = "different"
+	if _, e = s.Submit(ctx, changed); e == nil {
+		t.Fatal("conflict ignored")
+	}
+	var n int
+	s.Store.DB.QueryRow("SELECT count(*) FROM calls").Scan(&n)
+	if n != 1 {
+		t.Fatal(n)
+	}
+}
+func TestUnknownAcceptanceRecovery(t *testing.T) {
+	s := fixture(t)
+	ctx := context.Background()
+	c, e := s.Submit(ctx, request("key"))
+	if e != nil {
+		t.Fatal(e)
+	}
+	if _, e = s.Claim(ctx, c.ID, time.Now()); e != nil {
+		t.Fatal(e)
+	}
+	if e = s.Store.Recover(ctx); e != nil {
+		t.Fatal(e)
+	}
+	c, e = s.Get(ctx, c.ID, false)
+	if e != nil || c.State != "acceptance_unknown" || c.Accepted != nil {
+		t.Fatal(c, e)
+	}
+	if _, e = s.Claim(ctx, c.ID, time.Now().Add(time.Hour)); e == nil {
+		t.Fatal("unknown resubmitted")
+	}
+	if e = s.Store.CleanPrompts(ctx, time.Now().Add(365*24*time.Hour)); e != nil {
+		t.Fatal(e)
+	}
+	var n int
+	s.Store.DB.QueryRow("SELECT count(*) FROM prompt_vault").Scan(&n)
+	if n != 1 {
+		t.Fatal("unknown prompt expired")
+	}
+}
+func TestWireAcceptedThreeValues(t *testing.T) {
+	for _, v := range []string{"null", "true", "false"} {
+		var accepted *bool
+		if e := json.Unmarshal([]byte(v), &accepted); e != nil {
+			t.Fatal(e)
+		}
+		b, e := json.Marshal(Call{Schema: 1, Accepted: accepted})
+		if e != nil {
+			t.Fatal(e)
+		}
+		var obj map[string]json.RawMessage
+		json.Unmarshal(b, &obj)
+		if string(obj["accepted"]) != v || string(obj["schema_version"]) != "1" {
+			t.Fatal(string(b))
+		}
+	}
+}
+func TestListenerAuthSeparation(t *testing.T) {
+	a := Auth{Internal: "internal", Management: "studio", Runtime: "runtime", Organization: "org"}
+	ok := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(204) })
+	for _, c := range []struct {
+		management                            bool
+		path, token, caller, user, permission string
+		status                                int
+	}{{false, "/v1/calls", "studio", "image-mcp", "", "", 401}, {true, "/v1/accounts/default", "internal", "studio", "user", "manage", 401}, {true, "/v1/accounts/default", "studio", "studio", "", "manage", 403}, {true, "/v1/activity", "studio", "studio", "user", "manage", 403}, {true, "/v1/activity", "runtime", "station-runtime", "", "", 204}, {false, "/v1/calls", "internal", "image-mcp", "", "", 204}} {
+		r := httptest.NewRequest("GET", c.path, nil)
+		r.Header.Set("Authorization", "Bearer "+c.token)
+		r.Header.Set("X-Caller-Id", c.caller)
+		r.Header.Set("X-Organization-Id", "org")
+		r.Header.Set("X-User-Id", c.user)
+		r.Header.Set("X-App-Permission", c.permission)
+		w := httptest.NewRecorder()
+		if c.management {
+			a.Admin(ok).ServeHTTP(w, r)
+		} else {
+			a.Execution(ok).ServeHTTP(w, r)
+		}
+		if w.Code != c.status {
+			t.Fatalf("%+v got %d", c, w.Code)
+		}
+	}
+}
