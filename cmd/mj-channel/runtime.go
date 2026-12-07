@@ -150,6 +150,7 @@ func (r *channelRuntime) runAccount(ctx context.Context, a store.Account) {
 			started = true
 			break
 		}
+		fmt.Fprintf(os.Stderr, "midjourney slot %s start attempt failed: %v\n", a.ID, err)
 		if reason := classifyHealth(err); reason != "" {
 			_ = r.service.Store.PauseEvent(ctx, a.ID, reason, false, false)
 		}

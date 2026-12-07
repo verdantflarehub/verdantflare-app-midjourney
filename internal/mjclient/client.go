@@ -135,6 +135,9 @@ func New(ctx context.Context, cfg Config) (*Client, error) {
 
 // Close shuts down the browser and sidecar.
 func (c *Client) Close() error {
+	if c == nil {
+		return nil
+	}
 	if c.conn != nil {
 		return c.conn.Close()
 	}
