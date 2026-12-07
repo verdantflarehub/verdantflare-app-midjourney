@@ -24,13 +24,15 @@ RUN --mount=type=secret,id=github_token \
     && find /opt/camoufox/cache/camoufox -maxdepth 1 -type f -exec sha256sum {} \; \
     && chown -R root:root /opt/camoufox && chmod -R a+rX,go-w /opt/camoufox
 RUN useradd --uid 1000 --create-home --shell /bin/bash app \
-    && mkdir -p /data/midjourney /run/midjourney /home/app/.cache \
+    && mkdir -p /data/midjourney /run/midjourney /home/app/.cache/ms-playwright-go \
     && ln -s /opt/camoufox/cache/camoufox /home/app/.cache/camoufox \
+    && ln -s /opt/camoufox/venv/lib/python3.11/site-packages/playwright/driver /home/app/.cache/ms-playwright-go/1.57.0 \
     && chown -R app:app /data/midjourney /run/midjourney /home/app
 ENV HOME=/home/app DISPLAY=:1 PYTHONDONTWRITEBYTECODE=1 \
     GOMOUFOX_PYTHON=/opt/camoufox/venv/bin/python \
     GOMOUFOX_CAMOUFOX_PATH=/opt/camoufox/cache/camoufox \
-    GOMOUFOX_SKIP_FETCH=1 XDG_CACHE_HOME=/home/app/.cache
+    GOMOUFOX_SKIP_FETCH=1 XDG_CACHE_HOME=/home/app/.cache \
+    PLAYWRIGHT_DRIVER_PATH=/opt/camoufox/venv/lib/python3.11/site-packages/playwright/driver
 COPY --from=build /out/mj-channel /opt/midjourney/bin/mj-channel
 COPY runtime/ /opt/midjourney/runtime/
 RUN chmod 0755 /opt/midjourney/runtime/*.sh
