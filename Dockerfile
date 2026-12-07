@@ -20,7 +20,7 @@ RUN --mount=type=secret,id=github_token \
     python3 -m venv /opt/camoufox/venv \
     && /opt/camoufox/venv/bin/pip install --no-cache-dir pip==26.1.2 \
     && /opt/camoufox/venv/bin/pip install --no-cache-dir 'camoufox[geoip]==0.4.11' playwright==1.57.0 \
-    && XDG_CACHE_HOME=/opt/camoufox/cache /opt/camoufox/venv/bin/python -c "import pathlib,requests; p=pathlib.Path('/run/secrets/github_token'); tok=p.read_text().strip() if p.exists() else ''; orig=requests.Session.request; requests.Session.request=lambda self,m,u,*a,**k: orig(self,m,u,*a,**{**k,'headers':{**(k.get('headers') or {}),**({'Authorization':f'Bearer {tok}'} if tok and 'api.github.com' in str(u) else {})}}); from camoufox.pkgman import CamoufoxFetcher; CamoufoxFetcher().install()" \
+    && XDG_CACHE_HOME=/opt/camoufox/cache /opt/camoufox/venv/bin/python -c "import pathlib,requests; p=pathlib.Path('/run/secrets/github_token'); tok=p.read_text().strip() if p.exists() else ''; orig=requests.Session.request; requests.Session.request=lambda self,method,url,*a,**k: orig(self,method,url,*a,**{**k,'headers':{**(k.get('headers') or {}),**({'Authorization':f'Bearer {tok}'} if tok and 'api.github.com' in str(url) else {})}}); from camoufox.pkgman import CamoufoxFetcher; CamoufoxFetcher().install()" \
     && find /opt/camoufox/cache/camoufox -maxdepth 1 -type f -exec sha256sum {} \; \
     && chown -R root:root /opt/camoufox && chmod -R a+rX,go-w /opt/camoufox
 RUN useradd --uid 1000 --create-home --shell /bin/bash app \
