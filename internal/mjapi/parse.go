@@ -10,45 +10,88 @@ const CDNBase = "https://cdn.midjourney.com"
 
 // ---- firebase-login authUser bootstrap ----
 
-type authUserEnvelope struct {
-	Status   bool `json:"status"`
-	AuthUser struct {
-		ID             string `json:"id"`
-		Email          string `json:"email"`
-		WebsocketToken string `json:"websocketToken"`
-		Abilities      struct {
-			CanPrivate   bool `json:"can_private"`
-			CanRelax     bool `json:"can_relax"`
-			TotalJobs    int  `json:"total_jobs"`
-			Subscription struct {
-				PlanType string `json:"plan_type"`
-			} `json:"subscription"`
-		} `json:"abilities"`
-		Profile struct {
-			UserID      string `json:"user_id"`
-			DisplayName string `json:"display_name"`
-		} `json:"profile"`
-		UserFlags struct {
-			Settings struct {
-				Speed      string `json:"speed"`
-				Visibility string `json:"visibility"`
-			} `json:"settings"`
-		} `json:"userFlags"`
-	} `json:"authUser"`
+type authUserFields struct {
+	ID             string `json:"id"`
+	UserID         string `json:"user_id"`
+	Email          string `json:"email"`
+	WebsocketToken string `json:"websocketToken"`
+	Abilities      struct {
+		CanPrivate   bool `json:"can_private"`
+		CanRelax     bool `json:"can_relax"`
+		TotalJobs    int  `json:"total_jobs"`
+		Subscription struct {
+			PlanType string `json:"plan_type"`
+		} `json:"subscription"`
+	} `json:"abilities"`
+	Profile struct {
+		UserID      string `json:"user_id"`
+		DisplayName string `json:"display_name"`
+	} `json:"profile"`
+	UserFlags struct {
+		Settings struct {
+			Speed      string `json:"speed"`
+			Visibility string `json:"visibility"`
+		} `json:"settings"`
+	} `json:"userFlags"`
 }
 
-// ParseAuthUser maps a /api/firebase-login response to an Account.
+type authUserEnvelope struct {
+	Status   bool           `json:"status"`
+	AuthUser authUserFields `json:"authUser"`
+	User     authUserFields `json:"user"`
+	authUserFields
+}
+
+func jsonKeySummary(raw []byte) string {
+	var m map[string]any
+	if json.Unmarshal(raw, &m) != nil {
+		return "non-object"
+	}
+	keys := make([]string, 0, len(m))
+	for k, v := range m {
+		if sub, ok := v.(map[string]any); ok {
+			sk := make([]string, 0, len(sub))
+			for k2 := range sub {
+				sk = append(sk, k2)
+			}
+			keys = append(keys, fmt.Sprintf("%s{%d:%v}", k, len(sk), sk))
+		} else {
+			keys = append(keys, k)
+		}
+	}
+	return fmt.Sprintf("%v", keys)
+}
+
+// ParseAuthUser maps a /api/firebase-login or /api/auth-user response to an Account.
 func ParseAuthUser(raw []byte) (Account, error) {
 	var e authUserEnvelope
 	if err := json.Unmarshal(raw, &e); err != nil {
 		return Account{}, fmt.Errorf("parse authUser: %w", err)
 	}
-	au := e.AuthUser
-	if au.ID == "" {
-		return Account{}, fmt.Errorf("parse authUser: missing user id (status=%v)", e.Status)
+	pick := func(f authUserFields) (authUserFields, string) {
+		if f.ID != "" {
+			return f, f.ID
+		}
+		if f.Profile.UserID != "" {
+			return f, f.Profile.UserID
+		}
+		if f.UserID != "" {
+			return f, f.UserID
+		}
+		return f, ""
+	}
+	au, uid := pick(e.AuthUser)
+	if uid == "" {
+		au, uid = pick(e.User)
+	}
+	if uid == "" {
+		au, uid = pick(e.authUserFields)
+	}
+	if uid == "" {
+		return Account{}, fmt.Errorf("parse authUser: missing user id (status=%v keys=%s)", e.Status, jsonKeySummary(raw))
 	}
 	return Account{
-		UserID:       au.ID,
+		UserID:       uid,
 		Email:        au.Email,
 		DisplayName:  au.Profile.DisplayName,
 		PlanType:     au.Abilities.Subscription.PlanType,

@@ -86,7 +86,19 @@ func (c *Client) firebaseLogin(ctx context.Context, idToken, refresh string) (mj
 	if status != http.StatusOK {
 		return mjapi.Account{}, &APIError{Status: status, Path: "/api/firebase-login", Body: preview(b)}
 	}
-	return mjapi.ParseAuthUser(b)
+	acct, err := mjapi.ParseAuthUser(b)
+	if err == nil {
+		return acct, nil
+	}
+	for _, fallbackPath := range []string{"/api/auth-user", "/api/app/auth-user", "/api/auth/session"} {
+		st2, b2, err2 := c.api(ctx, http.MethodGet, fallbackPath, nil)
+		if err2 == nil && st2 == http.StatusOK {
+			if acct2, err3 := mjapi.ParseAuthUser(b2); err3 == nil {
+				return acct2, nil
+			}
+		}
+	}
+	return mjapi.Account{}, err
 }
 
 // EnsureSession (re)establishes the MJ session: fetch refresh token → securetoken
