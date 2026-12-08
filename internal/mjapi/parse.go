@@ -12,8 +12,10 @@ const CDNBase = "https://cdn.midjourney.com"
 
 type authUserFields struct {
 	ID             string `json:"id"`
+	UID            string `json:"uid"`
 	UserID         string `json:"user_id"`
 	Email          string `json:"email"`
+	DisplayName    string `json:"displayName"`
 	WebsocketToken string `json:"websocketToken"`
 	Abilities      struct {
 		CanPrivate   bool `json:"can_private"`
@@ -39,7 +41,33 @@ type authUserEnvelope struct {
 	Status   bool           `json:"status"`
 	AuthUser authUserFields `json:"authUser"`
 	User     authUserFields `json:"user"`
+	UserInfo struct {
+		Status   json.RawMessage `json:"status"`
+		Firebase authUserFields  `json:"firebase"`
+		AuthUser authUserFields  `json:"authUser"`
+		User     authUserFields  `json:"user"`
+		authUserFields
+	} `json:"userInfo"`
 	authUserFields
+}
+
+func summarizeKeys(v any, depth int) string {
+	m, ok := v.(map[string]any)
+	if !ok {
+		return "non-object"
+	}
+	if depth <= 0 {
+		return fmt.Sprintf("{%d}", len(m))
+	}
+	keys := make([]string, 0, len(m))
+	for k, val := range m {
+		if sub, ok := val.(map[string]any); ok {
+			keys = append(keys, fmt.Sprintf("%s%s", k, summarizeKeys(sub, depth-1)))
+		} else {
+			keys = append(keys, k)
+		}
+	}
+	return fmt.Sprintf("%v", keys)
 }
 
 func jsonKeySummary(raw []byte) string {
@@ -47,19 +75,62 @@ func jsonKeySummary(raw []byte) string {
 	if json.Unmarshal(raw, &m) != nil {
 		return "non-object"
 	}
-	keys := make([]string, 0, len(m))
-	for k, v := range m {
-		if sub, ok := v.(map[string]any); ok {
-			sk := make([]string, 0, len(sub))
-			for k2 := range sub {
-				sk = append(sk, k2)
+	return summarizeKeys(m, 4)
+}
+
+func findNestedAuthUser(v any, depth int) (authUserFields, string, bool) {
+	if depth > 6 {
+		return authUserFields{}, "", false
+	}
+	m, ok := v.(map[string]any)
+	if !ok {
+		return authUserFields{}, "", false
+	}
+	// Prefer a child object that has both an id and abilities/websocketToken/profile.
+	var fallback authUserFields
+	var fallbackUID string
+	for _, val := range m {
+		if sub, ok := val.(map[string]any); ok {
+			b, err := json.Marshal(sub)
+			if err == nil {
+				var f authUserFields
+				if json.Unmarshal(b, &f) == nil {
+					uid := pickUID(f)
+					if uid != "" {
+						if f.WebsocketToken != "" || f.Abilities.Subscription.PlanType != "" || f.Profile.UserID != "" || f.Abilities.CanRelax {
+							return f, uid, true
+						}
+						if fallbackUID == "" {
+							fallback, fallbackUID = f, uid
+						}
+					}
+				}
 			}
-			keys = append(keys, fmt.Sprintf("%s{%d:%v}", k, len(sk), sk))
-		} else {
-			keys = append(keys, k)
+			if f, uid, ok := findNestedAuthUser(sub, depth+1); ok {
+				return f, uid, true
+			}
 		}
 	}
-	return fmt.Sprintf("%v", keys)
+	if fallbackUID != "" {
+		return fallback, fallbackUID, true
+	}
+	return authUserFields{}, "", false
+}
+
+func pickUID(f authUserFields) string {
+	if f.ID != "" {
+		return f.ID
+	}
+	if f.Profile.UserID != "" {
+		return f.Profile.UserID
+	}
+	if f.UserID != "" {
+		return f.UserID
+	}
+	if f.UID != "" {
+		return f.UID
+	}
+	return ""
 }
 
 // ParseAuthUser maps a /api/firebase-login or /api/auth-user response to an Account.
@@ -68,32 +139,42 @@ func ParseAuthUser(raw []byte) (Account, error) {
 	if err := json.Unmarshal(raw, &e); err != nil {
 		return Account{}, fmt.Errorf("parse authUser: %w", err)
 	}
-	pick := func(f authUserFields) (authUserFields, string) {
-		if f.ID != "" {
-			return f, f.ID
-		}
-		if f.Profile.UserID != "" {
-			return f, f.Profile.UserID
-		}
-		if f.UserID != "" {
-			return f, f.UserID
-		}
-		return f, ""
+	candidates := []authUserFields{
+		e.AuthUser,
+		e.UserInfo.Firebase,
+		e.UserInfo.AuthUser,
+		e.UserInfo.User,
+		e.UserInfo.authUserFields,
+		e.User,
+		e.authUserFields,
 	}
-	au, uid := pick(e.AuthUser)
-	if uid == "" {
-		au, uid = pick(e.User)
+	var au authUserFields
+	var uid string
+	for _, c := range candidates {
+		if id := pickUID(c); id != "" {
+			au, uid = c, id
+			break
+		}
 	}
 	if uid == "" {
-		au, uid = pick(e.authUserFields)
+		var m map[string]any
+		if json.Unmarshal(raw, &m) == nil {
+			if f, id, ok := findNestedAuthUser(m, 0); ok {
+				au, uid = f, id
+			}
+		}
 	}
 	if uid == "" {
 		return Account{}, fmt.Errorf("parse authUser: missing user id (status=%v keys=%s)", e.Status, jsonKeySummary(raw))
 	}
+	displayName := au.Profile.DisplayName
+	if displayName == "" {
+		displayName = au.DisplayName
+	}
 	return Account{
 		UserID:       uid,
 		Email:        au.Email,
-		DisplayName:  au.Profile.DisplayName,
+		DisplayName:  displayName,
 		PlanType:     au.Abilities.Subscription.PlanType,
 		CanRelax:     au.Abilities.CanRelax,
 		CanPrivate:   au.Abilities.CanPrivate,
