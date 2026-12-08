@@ -51,7 +51,7 @@ func ParseValidation(raw string, now time.Time) Validation {
 	}
 	d := json.NewDecoder(bytes.NewReader(canonical))
 	d.DisallowUnknownFields()
-	if d.Decode(&v) != nil || v.MaxCalls < 1 || len(v.Capabilities) == 0 || len(v.ProjectIDs) == 0 || v.Speed != "relax" || !v.ExpiresAt.After(now) || v.ExpiresAt.After(now.Add(7*24*time.Hour)) {
+	if d.Decode(&v) != nil || v.MaxCalls < 1 || len(v.Capabilities) == 0 || len(v.ProjectIDs) == 0 || (v.Speed != "relax" && v.Speed != "fast") || !v.ExpiresAt.After(now) || v.ExpiresAt.After(now.Add(7*24*time.Hour)) {
 		return Validation{}
 	}
 	hash := sha256.Sum256(canonical)

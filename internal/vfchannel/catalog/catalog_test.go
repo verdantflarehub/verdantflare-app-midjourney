@@ -65,4 +65,12 @@ func TestValidationQuotaConcurrentAndRestart(t *testing.T) {
 	if err = db.Write(context.Background(), func(tx *store.Tx) error { return c.Gate(tx, req) }); err == nil {
 		t.Fatal("digest mismatch accepted")
 	}
+	fastRaw, _ := json.Marshal(Validation{Capabilities: []string{"mj.v8_2.generate"}, ProjectIDs: []string{"project"}, MaxCalls: 2, ExpiresAt: now.Add(time.Hour), Speed: "fast"})
+	if ParseValidation(string(fastRaw), now).Digest == "" {
+		t.Fatal("explicit fast speed rejected")
+	}
+	turboRaw, _ := json.Marshal(Validation{Capabilities: []string{"mj.v8_2.generate"}, ProjectIDs: []string{"project"}, MaxCalls: 2, ExpiresAt: now.Add(time.Hour), Speed: "turbo"})
+	if ParseValidation(string(turboRaw), now).Digest != "" {
+		t.Fatal("turbo speed accepted")
+	}
 }
