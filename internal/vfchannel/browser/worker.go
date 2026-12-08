@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"github.com/ehmo/mj/internal/mjapi"
 	"github.com/ehmo/mj/internal/mjclient"
 	"github.com/ehmo/mj/internal/vfchannel/server"
@@ -50,8 +51,10 @@ func (w Worker) Submit(ctx context.Context, r server.Request) (string, int, erro
 	if err != nil {
 		var api *mjclient.APIError
 		if errors.As(err, &api) {
+			log.Printf("mj submit rejected: status=%d model=%s path=%s body=%s", api.Status, r.Model, api.Path, api.Body)
 			return "", api.Status, nil
 		}
+		log.Printf("mj submit transport error: model=%s err=%v", r.Model, err)
 		return "", 0, err
 	}
 	return string(job.ID), 200, nil
