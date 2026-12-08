@@ -80,7 +80,20 @@ func run() error {
 	if e = db.Recover(ctx); e != nil {
 		return e
 	}
-	service := &server.Service{Store: db, Root: root}
+	service := &server.Service{
+		Store: db,
+		Root:  root,
+		Estimate: func(r server.Request) (string, string) {
+			switch r.Parameters["speed"] {
+			case "fast":
+				return "", "1.5"
+			case "turbo":
+				return "", "3.0"
+			default:
+				return "", ""
+			}
+		},
+	}
 	admin := &management.API{Store: db, MaxSlots: max, MaxAccounts: 16, Proxy: proxy.Policy{Default: os.Getenv("MIDJOURNEY_DEFAULT_PROXY"), Hosts: strings.Split(os.Getenv("MIDJOURNEY_ALLOWED_PROXY_HOSTS"), ","), MinPort: 1080, MaxPort: 1099}}
 	if path := os.Getenv("MIDJOURNEY_CHANNEL_FILE"); path != "" {
 		cat, err := catalog.Load(path, os.Getenv("MIDJOURNEY_FIRST_VALIDATION_JSON"))
