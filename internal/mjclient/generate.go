@@ -143,8 +143,13 @@ func (c *Client) submitOne(ctx context.Context, mode mjapi.Mode, private bool, v
 	env := map[string]any{
 		"f":         map[string]any{"mode": string(mode), "private": private},
 		"channelId": "singleplayer_" + acct.UserID,
-		"metadata":  map[string]any{},
-		"t":         verb,
+		"projectId": nil,
+		// Midjourney web API (2026-12) rejects empty metadata with "Invalid job request".
+		"metadata": map[string]any{
+			"isMobile": nil, "imagePrompts": 0, "imageReferences": 0,
+			"characterReferences": 0, "depthReferences": 0, "lightboxOpen": nil,
+		},
+		"t": verb,
 	}
 	for k, v := range extra {
 		env[k] = v
@@ -194,7 +199,8 @@ func (c *Client) Status(ctx context.Context, ids ...mjapi.JobID) ([]mjapi.Job, e
 	for i, id := range ids {
 		strs[i] = string(id)
 	}
-	body, _ := json.Marshal(map[string]any{"jobIds": strs})
+	// Midjourney web API (2026-12) requires _frontend_source on job-status.
+	body, _ := json.Marshal(map[string]any{"jobIds": strs, "_frontend_source": "useJobQuery_useCompletedJobQuery"})
 	b, err := c.call(ctx, http.MethodPost, "/api/job-status", body)
 	if err != nil {
 		return nil, err
