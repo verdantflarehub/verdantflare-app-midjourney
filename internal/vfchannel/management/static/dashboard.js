@@ -333,7 +333,7 @@ async function render() {
     document
       .querySelectorAll("#tabs a")
       .forEach((a) =>
-        a.setAttribute("aria-current", a.getAttribute("href") === hash ? "page" : "false"),
+        a.setAttribute("aria-current", a.hash === hash ? "page" : "false"),
       );
     if (!path) list();
     else if (/^accounts\/(default|acct_[a-f0-9]{8})$/.test(path))
@@ -394,10 +394,10 @@ if (sdk?.navigation?.subscribe) subscriptions.push(sdk.navigation.subscribe(({pa
   }
 }));
 document.addEventListener("click", (event) => {
-  const link = event.target.closest?.('a[href^="#/apps/midjourney/"]');
-  if (!link) return;
+  const link = event.target.closest?.("a");
+  if (!link || !link.hash || !link.hash.startsWith(ROOT)) return;
   event.preventDefault();
-  goRoute(link.getAttribute("href"));
+  goRoute(link.hash);
 });
 function syncHeight() {
   if (!host?.resize) return;
