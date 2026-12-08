@@ -22,7 +22,6 @@ RUN --mount=type=secret,id=github_token \
     && /opt/camoufox/venv/bin/pip install --no-cache-dir 'camoufox[geoip]==0.4.11' playwright==1.57.0 \
     && XDG_CACHE_HOME=/opt/camoufox/cache /opt/camoufox/venv/bin/python -c "import pathlib,requests; p=pathlib.Path('/run/secrets/github_token'); tok=p.read_text().strip() if p.exists() else ''; orig=requests.Session.request; requests.Session.request=lambda self,method,url,*a,**k: orig(self,method,url,*a,**{**k,'headers':{**(k.get('headers') or {}),**({'Authorization':f'Bearer {tok}'} if tok and 'api.github.com' in str(url) else {})}}); from camoufox.pkgman import CamoufoxFetcher; CamoufoxFetcher().install()" \
     && find /opt/camoufox/cache/camoufox -maxdepth 1 -type f -exec sha256sum {} \; \
-    && /opt/camoufox/venv/bin/python -c "import pathlib; p=pathlib.Path('/opt/camoufox/venv/lib/python3.11/site-packages/camoufox/launchServer.js'); s=p.read_text(); assert 'server.launchServer(options)' in s; p.write_text(s.replace('server.launchServer(options)', 'options.noDefaultViewport = true; delete options.viewport; server.launchServer(options)', 1))" \
     && chown -R root:root /opt/camoufox && chmod -R a+rX,go-w /opt/camoufox
 RUN useradd --uid 1000 --create-home --shell /bin/bash app \
     && mkdir -p /data/midjourney /run/midjourney /home/app/.cache/ms-playwright-go \
@@ -36,7 +35,8 @@ ENV HOME=/home/app DISPLAY=:1 PYTHONDONTWRITEBYTECODE=1 \
     PLAYWRIGHT_DRIVER_PATH=/opt/camoufox/venv/lib/python3.11/site-packages/playwright/driver
 COPY --from=build /out/mj-channel /opt/midjourney/bin/mj-channel
 COPY runtime/ /opt/midjourney/runtime/
-RUN chmod 0755 /opt/midjourney/runtime/*.sh
+RUN chmod 0755 /opt/midjourney/runtime/*.sh \
+    && /opt/camoufox/venv/bin/python -c "import pathlib; p=pathlib.Path('/opt/camoufox/venv/lib/python3.11/site-packages/camoufox/launchServer.js'); s=p.read_text(); assert 'server.launchServer(options)' in s; p.write_text(s.replace('server.launchServer(options)', 'options.noDefaultViewport = true; delete options.viewport; server.launchServer(options)', 1))"
 USER 1000
 RUN /opt/midjourney/bin/mj-channel selfcheck
 
