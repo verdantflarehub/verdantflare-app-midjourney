@@ -354,6 +354,7 @@ window.addEventListener("message", (event) => {
 });
 window.addEventListener("hashchange", render);
 const sdk = window.$wujie?.props?.appSDK;
+const host = window.$wujie?.props?.dashboardHost;
 const subscriptions = [];
 if (sdk?.theme?.subscribe) subscriptions.push(sdk.theme.subscribe(hostTheme));
 if (sdk?.navigation?.subscribe) subscriptions.push(sdk.navigation.subscribe(({path}) => {
@@ -366,5 +367,18 @@ document.addEventListener("click", (event) => {
   event.preventDefault();
   sdk.navigation.request({target: "app", path: "/" + link.hash.slice(ROOT.length)}).catch((error) => notice(error.message));
 });
+function syncHeight() {
+  if (!host?.resize) return;
+  const h = Math.ceil(Math.max(document.documentElement.scrollHeight || 0, document.body?.scrollHeight || 0, 640));
+  host.resize(Math.min(Math.max(h, 0), 1000000));
+}
+if (typeof ResizeObserver === "function" && host?.resize) {
+  const ro = new ResizeObserver(syncHeight);
+  ro.observe(document.documentElement);
+  subscriptions.push(() => ro.disconnect());
+}
 window.addEventListener("pagehide", () => subscriptions.forEach((unsubscribe) => unsubscribe?.()));
-render();
+Promise.resolve(render()).finally(() => {
+  syncHeight();
+  host?.ready?.();
+});
