@@ -4,7 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
+	"net/url"
+	"strings"
 	"time"
 
 	"github.com/ehmo/mj/internal/mjapi"
@@ -29,11 +32,56 @@ const securetokenJS = `async ({apiKey, refresh}) => {
   }
 }`
 
-// securetoken exchanges a Firebase refresh token for a fresh id token. It runs
-// inside the browser (default credentials, so Google's wildcard CORS applies)
-// rather than via Go HTTP — this keeps all egress on the browser's working
-// direct-network path and avoids the credentials/CORS conflict in FetchBytes.
+// securetokenHTTP exchanges a Firebase refresh token via Go HTTP through the
+// slot's configured egress proxy, avoiding browser CSP connect-src blocks on
+// logged-in /imagine pages while keeping all egress on the same proxy.
+func (c *Client) securetokenHTTP(ctx context.Context, refresh string) (idToken, newRefresh string, err error) {
+	u, err := url.Parse(c.cfg.Proxy)
+	if err != nil {
+		return "", "", fmt.Errorf("securetoken proxy url: %w", err)
+	}
+	client := &http.Client{
+		Timeout:   20 * time.Second,
+		Transport: &http.Transport{Proxy: http.ProxyURL(u)},
+	}
+	form := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {refresh}}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://securetoken.googleapis.com/v1/token?key="+firebaseAPIKey, strings.NewReader(form.Encode()))
+	if err != nil {
+		return "", "", err
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", "", fmt.Errorf("securetoken http: %w", err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+	var out struct {
+		IDToken      string `json:"id_token"`
+		RefreshToken string `json:"refresh_token"`
+		Error        struct {
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	_ = json.Unmarshal(body, &out)
+	if out.IDToken == "" {
+		reason := out.Error.Message
+		if reason == "" {
+			reason = fmt.Sprintf("status %d", resp.StatusCode)
+		}
+		return "", "", &AuthError{Reason: "securetoken refused refresh token: " + reason}
+	}
+	if out.RefreshToken == "" {
+		out.RefreshToken = refresh
+	}
+	return out.IDToken, out.RefreshToken, nil
+}
+
+// securetoken exchanges a Firebase refresh token for a fresh id token.
 func (c *Client) securetoken(ctx context.Context, refresh string) (idToken, newRefresh string, err error) {
+	if c.cfg.Proxy != "" {
+		return c.securetokenHTTP(ctx, refresh)
+	}
 	var out struct {
 		Status       int    `json:"status"`
 		IDToken      string `json:"id_token"`
