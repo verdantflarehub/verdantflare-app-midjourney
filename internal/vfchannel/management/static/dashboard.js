@@ -12,11 +12,13 @@ const esc = (value) =>
 const state = {
   accounts: [],
   desktop: {},
+  proxies: null,
   filter: "",
   edit: null,
   revision: 0,
 };
 let renderID = 0;
+let currentRoute = "";
 async function api(path, method = "GET", body) {
   const sdk = window.$wujie?.props?.appSDK;
   if (sdk) {
@@ -140,7 +142,7 @@ function list() {
     state.accounts
       .map(
         (a) =>
-          `<section class="card"><div class="card-head"><div class="acct-title"><h2><a href="${ROOT}accounts/${encodeURIComponent(a.account_id)}">${esc(a.label)}</a></h2><span class="badge">${esc(status(a))}</span><span class="badge muted">优先级 ${esc(a.priority)}</span></div></div>${facts(a)}<p class="help-note">出口：${esc(a.proxy_url || "默认出口")}</p></section>`,
+          `<section class="card"><div class="card-head"><div class="acct-title"><h2><a href="${ROOT}accounts/${encodeURIComponent(a.account_id)}">${esc(a.label)}</a></h2><span class="badge">${esc(status(a))}</span><span class="badge muted">优先级 ${esc(a.priority)}</span></div></div>${facts(a)}<p class="help-note">出口：${esc(a.proxy_url || (state.proxies?.default ? "默认出口 (" + state.proxies.default + ")" : "默认出口"))}</p></section>`,
       )
       .join("") +
     (state.accounts.length
@@ -177,7 +179,7 @@ async function detail(id, serial) {
       )
       .join("")}</div></section>
  <section class="card"><h2>单账号人工接管</h2><p class="help-note">仅暂停本账号队列，其余账号照常服务。结束接管不清除其他暂停原因。</p><div class="actions"><button class="btn" id="takeover">${takeover ? "结束接管" : "开始接管"}</button><button class="btn" id="pause">${a.pause.holds.manual ? "解除手动暂停" : "手动暂停"}</button><label class="check"><input type="checkbox" id="pause-queue" checked>聚焦时暂停本账号队列</label><button class="btn primary" id="focus">打开桌面并聚焦</button></div></section>
- <section class="card"><h2>出口代理</h2><label class="field">代理 URL<input id="proxy-url" value="${esc(a.proxy_url)}" placeholder="留空使用默认出口"></label><p class="help-note">更改前须人工暂停或接管，且没有未决任务。</p><div class="actions"><button class="btn" id="probe">只读探测</button><button class="btn" id="save-proxy">保存出口</button></div><p id="probe-result" role="status"></p></section>
+ <section class="card"><h2>出口代理</h2><label class="field">代理 URL<input id="proxy-url" value="${esc(a.proxy_url)}" placeholder="${esc(state.proxies?.default || "留空使用默认出口")}"></label><p class="help-note">默认出口：${esc(state.proxies?.default || "—")}；允许主机：${esc((state.proxies?.allowed_hosts || []).join(", ") || "—")}（端口 ${esc(state.proxies?.min_port ?? 1080)}–${esc(state.proxies?.max_port ?? 1099)}）。更改前须人工暂停或接管，且没有未决任务。</p><div class="actions"><button class="btn" id="probe">只读探测</button><button class="btn" id="save-proxy">保存出口</button></div><p id="probe-result" role="status"></p></section>
  <section class="card"><h2>调度与风控策略</h2><form id="policy-form"><div class="form-grid">${Object.entries(
    policyFields,
  )
@@ -275,13 +277,35 @@ async function records(kind, serial) {
   $("view").innerHTML =
     `<section class="card"><label class="field">筛选账号<select id="filter"><option value="">全部账号（含归档记录）</option>${state.accounts.map((a) => `<option value="${esc(a.account_id)}" ${a.account_id === state.filter ? "selected" : ""}>${esc(a.label)}</option>`).join("")}</select></label><p>${esc(JSON.stringify(result.state_counts))}</p><div class="table-wrap"><table><thead><tr>${(kind === "calls" ? ["调用 / 时间", "账号", "模型 / 操作", "状态 / 结果"] : ["时间", "账号", "操作人", "操作"]).map((x) => `<th>${x}</th>`).join("")}</tr></thead><tbody>${result.items.map((item) => (kind === "calls" ? `<tr><td>${esc(item.call.call_id)} · ${esc(item.created_at)}</td><td>${esc(item.account_label)}</td><td>${esc(item.model_id)} · ${esc(item.capability_id)} · ${esc(item.speed)}</td><td>${esc(item.call.state)} · ${esc(item.call.reason_code)}</td></tr>` : `<tr><td>${esc(item.at)}</td><td>${esc(item.account_label)}</td><td>${esc(item.actor)}</td><td>${esc(item.action)} ${esc(JSON.stringify(item.detail))}</td></tr>`)).join("")}</tbody></table></div>${result.items.length ? "" : "<p>暂无记录</p>"}</section>`;
   $("filter").onchange = () => {
-    location.hash =
+    goRoute(
       ROOT +
-      kind +
-      ($("filter").value
-        ? "?account=" + encodeURIComponent($("filter").value)
-        : "");
+        kind +
+        ($("filter").value
+          ? "?account=" + encodeURIComponent($("filter").value)
+          : ""),
+    );
   };
+}
+function getRoute() {
+  if (currentRoute && currentRoute.startsWith(ROOT)) return currentRoute;
+  const navPath = window.$wujie?.props?.appSDK?.navigation?.get?.()?.path;
+  if (typeof navPath === "string" && navPath.length > 0) {
+    return ROOT + navPath.replace(/^\//, "");
+  }
+  return location.hash && location.hash.startsWith(ROOT) ? location.hash : ROOT;
+}
+function goRoute(targetHash) {
+  const next = targetHash && targetHash.startsWith(ROOT) ? targetHash : ROOT;
+  currentRoute = next;
+  const subPath = "/" + next.slice(ROOT.length);
+  const nav = window.$wujie?.props?.appSDK?.navigation;
+  if (nav?.request) {
+    nav.request({ target: "app", path: subPath }).catch((error) => notice(error.message));
+  } else if (location.hash !== next) {
+    location.hash = next;
+    return;
+  }
+  render();
 }
 async function render() {
   const serial = ++renderID;
@@ -291,14 +315,16 @@ async function render() {
   $("tabs").hidden = false;
   $("page-title").textContent = "Midjourney";
   try {
-    const [accounts, desktop] = await Promise.all([
+    const [accounts, desktop, proxies] = await Promise.all([
       api("accounts/search", "POST", {}),
       api("desktop"),
+      api("proxies").catch(() => state.proxies),
     ]);
     if (serial !== renderID) return;
     state.accounts = accounts.accounts;
     state.desktop = desktop;
-    const hash = location.hash || ROOT;
+    state.proxies = proxies;
+    const hash = getRoute();
     if (!hash.startsWith(ROOT)) throw new Error("页面路径不存在");
     const [path, query = ""] = hash.slice(ROOT.length).split("?");
     state.filter = new URLSearchParams(query).get("account") || "";
@@ -307,7 +333,7 @@ async function render() {
     document
       .querySelectorAll("#tabs a")
       .forEach((a) =>
-        a.setAttribute("aria-current", a.hash === hash ? "page" : "false"),
+        a.setAttribute("aria-current", a.getAttribute("href") === hash ? "page" : "false"),
       );
     if (!path) list();
     else if (/^accounts\/(default|acct_[a-f0-9]{8})$/.test(path))
@@ -352,20 +378,26 @@ window.addEventListener("message", (event) => {
   )
     hostTheme(event.data.theme);
 });
-window.addEventListener("hashchange", render);
+window.addEventListener("hashchange", () => {
+  if (location.hash && location.hash.startsWith(ROOT)) currentRoute = location.hash;
+  render();
+});
 const sdk = window.$wujie?.props?.appSDK;
 const host = window.$wujie?.props?.dashboardHost;
 const subscriptions = [];
 if (sdk?.theme?.subscribe) subscriptions.push(sdk.theme.subscribe(hostTheme));
 if (sdk?.navigation?.subscribe) subscriptions.push(sdk.navigation.subscribe(({path}) => {
   const target = ROOT + String(path || "/").replace(/^\//, "");
-  if (location.hash !== target) location.hash = target;
+  if (currentRoute !== target) {
+    currentRoute = target;
+    render();
+  }
 }));
 document.addEventListener("click", (event) => {
   const link = event.target.closest?.('a[href^="#/apps/midjourney/"]');
-  if (!link || !sdk?.navigation?.request) return;
+  if (!link) return;
   event.preventDefault();
-  sdk.navigation.request({target: "app", path: "/" + link.hash.slice(ROOT.length)}).catch((error) => notice(error.message));
+  goRoute(link.getAttribute("href"));
 });
 function syncHeight() {
   if (!host?.resize) return;
