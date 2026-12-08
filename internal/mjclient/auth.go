@@ -71,6 +71,77 @@ type fbLoginBody struct {
 	Cookie fbCookie `json:"cookie"`
 }
 
+const pageAuthUserJS = `async () => {
+  const findAuthUser = (obj, depth = 0) => {
+    if (!obj || typeof obj !== 'object' || depth > 6) return null;
+    if (obj.authUser && typeof obj.authUser === 'object' && (obj.authUser.id || obj.authUser.profile?.user_id)) return obj.authUser;
+    if ((obj.id || obj.profile?.user_id) && (obj.abilities || obj.websocketToken)) return obj;
+    for (const k of Object.keys(obj)) {
+      const hit = findAuthUser(obj[k], depth + 1);
+      if (hit) return hit;
+    }
+    return null;
+  };
+  try {
+    const hit = findAuthUser(window.__NEXT_DATA__);
+    if (hit) return JSON.stringify({status: true, authUser: hit});
+  } catch (e) {}
+  const scanText = (text) => {
+    if (!text) return null;
+    const needles = ['"authUser":', '\\"authUser\\":'];
+    for (const needle of needles) {
+      let idx = text.indexOf(needle);
+      while (idx !== -1) {
+        const isEsc = needle.startsWith('\\');
+        let s = text.slice(idx + needle.length);
+        if (isEsc) s = s.replace(/\\"/g, '"').replace(/\\\\/g, '\\');
+        const start = s.indexOf('{');
+        if (start !== -1) {
+          let depth = 0, inStr = false, esc = false;
+          for (let i = start; i < s.length && i < start + 65536; i++) {
+            const ch = s[i];
+            if (inStr) {
+              if (esc) esc = false;
+              else if (ch === '\\\\') esc = true;
+              else if (ch === '"') inStr = false;
+            } else {
+              if (ch === '"') inStr = true;
+              else if (ch === '{') depth++;
+              else if (ch === '}') {
+                depth--;
+                if (depth === 0) {
+                  try {
+                    const parsed = JSON.parse(s.slice(start, i + 1));
+                    if (parsed && (parsed.id || parsed.profile?.user_id)) return parsed;
+                  } catch (e) {}
+                  break;
+                }
+              }
+            }
+          }
+        }
+        idx = text.indexOf(needle, idx + needle.length);
+      }
+    }
+    return null;
+  };
+  try {
+    for (const sc of document.querySelectorAll('script')) {
+      const hit = scanText(sc.textContent || '');
+      if (hit) return JSON.stringify({status: true, authUser: hit});
+    }
+  } catch (e) {}
+  try {
+    const r = await fetch('/imagine', {credentials: 'include'});
+    if (r.ok) {
+      const html = await r.text();
+      const hit = scanText(html);
+      if (hit) return JSON.stringify({status: true, authUser: hit});
+    }
+  } catch (e) {}
+  return "";
+}`
+
 // firebaseLogin POSTs /api/firebase-login inside the browser (establishing the
 // MJ session cookie in the context) and returns the parsed authUser. Uses api
 // directly to avoid the call() 401 re-auth recursion.
@@ -94,6 +165,14 @@ func (c *Client) firebaseLogin(ctx context.Context, idToken, refresh string) (mj
 		st2, b2, err2 := c.api(ctx, http.MethodGet, fallbackPath, nil)
 		if err2 == nil && st2 == http.StatusOK {
 			if acct2, err3 := mjapi.ParseAuthUser(b2); err3 == nil {
+				return acct2, nil
+			}
+		}
+	}
+	if raw, err2 := c.conn.Eval(ctx, pageAuthUserJS); err2 == nil {
+		var jsJSON string
+		if json.Unmarshal(raw, &jsJSON) == nil && jsJSON != "" {
+			if acct2, err3 := mjapi.ParseAuthUser([]byte(jsJSON)); err3 == nil {
 				return acct2, nil
 			}
 		}

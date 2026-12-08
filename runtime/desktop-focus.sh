@@ -16,6 +16,7 @@ done
 [ "${#targets[@]}" -gt 0 ] || { echo slot_not_running; exit 3; }
 wid="${targets[0]}"
 for w in "${others[@]}"; do xdotool windowminimize "$w" || true; done
+wmctrl -i -r "$wid" -b remove,maximized_vert,maximized_horz || true
 wmctrl -i -r "$wid" -b add,maximized_vert,maximized_horz
 xdotool windowactivate --sync "$wid"
 active=$(printf '0x%08x' "$(xdotool getactivewindow)")
