@@ -197,3 +197,46 @@ func TestProfileReclaimKeepsOtherAccountAndCallInputs(t *testing.T) {
 		t.Fatal("unsafe path accepted")
 	}
 }
+func TestRuntimeSerializesColdBoot(t *testing.T) {
+	r := runtimeFixture(t)
+	var inflight, peak atomic.Int32
+	m, err := slots.New(4, r.service.Root, filepath.Join(r.service.Root, "run"), func(context.Context, slots.Spec) (slots.Browser, error) {
+		cur := inflight.Add(1)
+		for {
+			old := peak.Load()
+			if cur <= old || peak.CompareAndSwap(old, cur) {
+				break
+			}
+		}
+		time.Sleep(15 * time.Millisecond)
+		inflight.Add(-1)
+		return &testBrowser{}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.slots = m
+	r.health = func(context.Context, store.Account, slots.Browser) (map[string]any, error) {
+		return map[string]any{"mj_user_id": "test", "can_relax": true}, nil
+	}
+	r.makeWorker = func(slots.Browser) (server.Worker, error) { return &inertWorker{}, nil }
+	for _, id := range []string{"acct_11111111", "acct_22222222", "acct_33333333"} {
+		if _, err := r.service.Store.DB.Exec(`INSERT INTO accounts(id,label,enabled,priority,policy_json,pause_json,throttle_json,cached_json,revision,created_at,updated_at) VALUES(?,?,1,100,'{}','{"holds":{},"blocks":{}}','{}','{}',1,'now','now')`, id, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	r.start(ctx)
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if r.slots.Ready("default") && r.slots.Ready("acct_11111111") && r.slots.Ready("acct_22222222") && r.slots.Ready("acct_33333333") {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	cancel()
+	_ = r.close(context.Background())
+	if peak.Load() != 1 {
+		t.Fatalf("expected serialized cold boot (peak=1), got peak=%d", peak.Load())
+	}
+}

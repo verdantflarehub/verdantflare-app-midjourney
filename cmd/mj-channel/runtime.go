@@ -31,6 +31,27 @@ type channelRuntime struct {
 	healthInterval     time.Duration
 	supervisorInterval time.Duration
 	launchStagger      time.Duration
+	launchOnce         sync.Once
+	launchSem          chan struct{}
+}
+
+func (r *channelRuntime) acquireLaunch(ctx context.Context) error {
+	r.launchOnce.Do(func() { r.launchSem = make(chan struct{}, 1) })
+	select {
+	case r.launchSem <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+func (r *channelRuntime) releaseLaunch(ctx context.Context, settle bool) {
+	if settle {
+		select {
+		case <-ctx.Done():
+		case <-time.After(r.stagger()):
+		}
+	}
+	<-r.launchSem
 }
 
 func newRuntime(service *server.Service, max int, root, run, shared string, p proxy.Policy) (*channelRuntime, error) {
@@ -145,7 +166,11 @@ func (r *channelRuntime) runAccount(ctx context.Context, a store.Account) {
 			case <-time.After(delay):
 			}
 		}
+		if err := r.acquireLaunch(ctx); err != nil {
+			return
+		}
 		err := r.slots.Start(ctx, a.ID, a.Proxy, !a.Enabled)
+		r.releaseLaunch(ctx, err == nil)
 		if err == nil {
 			started = true
 			break
