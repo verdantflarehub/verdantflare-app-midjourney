@@ -60,16 +60,18 @@ function button(text, action, style = "") {
   };
   return node;
 }
-function bind(id, action) {
-  $(id).onclick = async () => {
-    const node = $(id);
-    node.disabled = true;
+function bind(target, action) {
+  const resolve = () => (typeof target === "string" ? $(target) : target);
+  resolve().onclick = async () => {
+    const node = resolve();
+    if (node) node.disabled = true;
     try {
       await action();
     } catch (e) {
       notice(e.message);
     } finally {
-      node.disabled = false;
+      const current = resolve();
+      if (current) current.disabled = false;
     }
   };
 }
@@ -128,6 +130,21 @@ function desktopBanner() {
   if (!state.desktop.open) return "";
   return `<div class="banner"><div><strong>远程桌面已开启</strong> · 当前聚焦：${esc(state.desktop.focus_account_id || "未聚焦")}</div><div class="actions"><a class="btn" href="/apps/midjourney/desktop/" target="_blank" rel="noopener">打开桌面</a><button class="btn" id="close-desktop">关闭桌面</button></div></div>`;
 }
+async function openDesktopFor(a, pauseQueue = true) {
+  const popup = window.open("about:blank", "_blank");
+  try {
+    await accountAction(a, "desktop/focus", { pause_queue: pauseQueue });
+    if (popup && !popup.closed) {
+      popup.opener = null;
+      popup.location.href = "/apps/midjourney/desktop/";
+    } else {
+      window.open("/apps/midjourney/desktop/", "_blank", "noopener");
+    }
+  } catch (e) {
+    if (popup && !popup.closed) popup.close();
+    throw e;
+  }
+}
 function bindDesktop() {
   if ($("close-desktop"))
     bind("close-desktop", async () => {
@@ -142,13 +159,17 @@ function list() {
     state.accounts
       .map(
         (a) =>
-          `<section class="card"><div class="card-head"><div class="acct-title"><h2><a href="${ROOT}accounts/${encodeURIComponent(a.account_id)}">${esc(a.label)}</a></h2><span class="badge">${esc(status(a))}</span><span class="badge muted">优先级 ${esc(a.priority)}</span></div></div>${facts(a)}<p class="help-note">出口：${esc(a.proxy_url || (state.proxies?.default ? "默认出口 (" + state.proxies.default + ")" : "默认出口"))}</p></section>`,
+          `<section class="card"><div class="card-head"><div class="acct-title"><h2><a href="${ROOT}accounts/${encodeURIComponent(a.account_id)}">${esc(a.label)}</a></h2><span class="badge">${esc(status(a))}</span><span class="badge muted">优先级 ${esc(a.priority)}</span></div><div class="actions"><button class="btn primary" data-open-desktop="${esc(a.account_id)}">打开桌面</button><a class="btn" href="${ROOT}accounts/${encodeURIComponent(a.account_id)}">管理</a></div></div>${facts(a)}<p class="help-note">出口：${esc(a.proxy_url || (state.proxies?.default ? "默认出口 (" + state.proxies.default + ")" : "默认出口"))}</p></section>`,
       )
       .join("") +
     (state.accounts.length
       ? ""
       : '<section class="card">暂无账号，请新增账号。</section>');
   bindDesktop();
+  for (const el of $("view").querySelectorAll("[data-open-desktop]")) {
+    const a = state.accounts.find((x) => x.account_id === el.dataset.openDesktop);
+    if (a) bind(el, () => openDesktopFor(a, true));
+  }
 }
 const policyFields = {
   min_submit_gap_seconds: ["最小提交间隔（秒）", 12],
@@ -204,12 +225,7 @@ async function detail(id, serial) {
       action: a.pause.holds.manual ? "resume" : "pause",
     }),
   );
-  bind("focus", async () => {
-    await accountAction(a, "desktop/focus", {
-      pause_queue: $("pause-queue").checked,
-    });
-    notice("聚焦成功，请使用“打开桌面”进入远程桌面。");
-  });
+  bind("focus", () => openDesktopFor(a, $("pause-queue").checked));
   bind("save-proxy", () =>
     accountAction(
       a,
