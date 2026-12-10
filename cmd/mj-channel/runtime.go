@@ -65,7 +65,7 @@ func newRuntime(service *server.Service, max int, root, run, shared string, p pr
 			return nil, &healthFailure{"proxy_unavailable", err}
 		}
 		h := sha256.Sum256([]byte(s.ID))
-		f := browser.Fingerprint{OS: "linux", Width: 1580 + int(h[0]%20), Height: 880 + int(h[1]%20), Locale: "en-US", Timezone: "Asia/Singapore", Vendor: "Intel", Renderer: "Intel(R) HD Graphics, or similar", Fonts: []string{"Arial", "Noto Sans CJK SC"}}
+		f := browser.Fingerprint{OS: "windows", Width: 1580 + int(h[0]%20), Height: 880 + int(h[1]%20), Locale: "en-US", Timezone: "Asia/Singapore", Vendor: "Google Inc. (NVIDIA)", Renderer: "ANGLE (NVIDIA, NVIDIA GeForce GTX 980 Direct3D11 vs_5_0 ps_5_0), or similar", Fonts: []string{"Arial", "Noto Sans CJK SC"}}
 		return browser.Launch(ctx, s, f, shared)
 	})
 	if err != nil {
