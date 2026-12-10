@@ -15,19 +15,20 @@ type Worker struct{ Client *mjclient.Client }
 
 func (w Worker) Submit(ctx context.Context, r server.Request) (string, int, error) {
 	// Uncaptured edit/upscale wire formats remain closed, never fall back to v7.
-	if r.Capability != "mj.v8_2.generate" && r.Capability != "mj.niji_8.generate" {
+	if r.Capability != "mj.v9.generate" && r.Capability != "mj.v8_2.generate" && r.Capability != "mj.niji_8.generate" {
 		return "", 422, fmt.Errorf("capability not executable")
 	}
 	var p struct {
-		Prompt  string `json:"prompt"`
-		Speed   string `json:"speed"`
-		AR      string `json:"ar"`
-		HD      bool   `json:"hd"`
-		Raw     bool   `json:"raw"`
-		Seed    *int64 `json:"seed"`
-		Stylize *int   `json:"stylize"`
-		Chaos   *int   `json:"chaos"`
-		Stealth bool   `json:"stealth"`
+		Prompt   string `json:"prompt"`
+		Speed    string `json:"speed"`
+		AR       string `json:"ar"`
+		HD       bool   `json:"hd"`
+		Raw      bool   `json:"raw"`
+		Thinking bool   `json:"thinking"`
+		Seed     *int64 `json:"seed"`
+		Stylize  *int   `json:"stylize"`
+		Chaos    *int   `json:"chaos"`
+		Stealth  bool   `json:"stealth"`
 	}
 	b, err := json.Marshal(r.Parameters)
 	if err != nil {
@@ -36,11 +37,14 @@ func (w Worker) Submit(ctx context.Context, r server.Request) (string, int, erro
 	if err = json.Unmarshal(b, &p); err != nil {
 		return "", 422, err
 	}
-	version := "8.2"
-	if r.Model == "midjourney-niji-8" {
+	version := "9"
+	switch r.Model {
+	case "midjourney-v8.2":
+		version = "8.2"
+	case "midjourney-niji-8":
 		version = "niji 8"
 	}
-	params := mjapi.Params{Version: version, AR: p.AR, HD: p.HD, StyleRaw: p.Raw, Seed: p.Seed, Stylize: p.Stylize, Chaos: p.Chaos}
+	params := mjapi.Params{Version: version, AR: p.AR, HD: p.HD, StyleRaw: p.Raw, Thinking: p.Thinking, Seed: p.Seed, Stylize: p.Stylize, Chaos: p.Chaos}
 	if _, err = params.Validate(); err != nil {
 		return "", 422, err
 	}

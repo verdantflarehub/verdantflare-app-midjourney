@@ -12,7 +12,7 @@
 - P2: append `Config.LaunchOptions` after upstream defaults; slot-specific profile, venv and window arguments in the browser adapter. Real gomoufox dual-slot launch remains unverified.
 - P3: serialize page checks, repair and operations; closed/cross-origin pages are replaced without retrying business requests. Rebuild counter exposed. Dependency-blocked tests have not run.
 - P4: gateway packages and dual listeners are partial implementation. The executable keeps admission closed: catalog, browser workers and lifecycle integration are not complete.
-- P5/P6: 8.2/niji 8 whitelist, HD, version-specific raw flag and niji 8 cref/cw guards. Offline parameter tests passed.
+- P5/P6: 8.2/9/niji 8 whitelist, HD, V9 thinking flag, version-specific raw flag and niji 8 cref/cw guards. Offline parameter tests passed.
 - P7: bounded byte decoding, strict equal dimensions, per-pixel nonzero RGB mask erasure, byte-only edit entrypoints. Browser-dependent tests have not run. Upstream editor still uses its v7 payload; version-specific channel editing needs completion before enabling capabilities.
 - P8: no type invented or enabled; no upscale capability admitted.
 

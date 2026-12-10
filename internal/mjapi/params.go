@@ -25,7 +25,7 @@ func AspectRatio(w, h int) string {
 // numeric fields are pointers so "unset" is distinct from a zero value.
 type Params struct {
 	AR       string   // "W:H"
-	Version  string   // "7", "8", "8.1", "8.2", "niji 6", "niji 7", "niji 8"
+	Version  string   // "7", "8", "8.1", "8.2", "9", "niji 6", "niji 7", "niji 8"
 	Stylize  *int     // 0..1000
 	Chaos    *int     // 0..100
 	Weird    *int     // 0..3000
@@ -44,13 +44,14 @@ type Params struct {
 	Profile  string   // moodboard/profile id
 	StyleRaw bool
 	HD       bool
+	Thinking bool
 	Raw      string // verbatim passthrough, appended last
 }
 
 var (
 	arRE      = regexp.MustCompile(`^\d+:\d+$`)
 	nijiRE    = regexp.MustCompile(`^niji\s*([678])$`)
-	validVer  = map[string]bool{"7": true, "8": true, "8.1": true, "8.2": true}
+	validVer  = map[string]bool{"7": true, "8": true, "8.1": true, "8.2": true, "9": true}
 	validQual = map[float64]bool{0.25: true, 0.5: true, 1: true, 2: true, 4: true}
 )
 
@@ -65,7 +66,10 @@ func (p Params) Validate() ([]ParamWarning, error) {
 		return nil, fmt.Errorf("ar %q must be W:H integers", p.AR)
 	}
 	if p.Version != "" && !validVer[p.Version] && !nijiRE.MatchString(p.Version) {
-		return nil, fmt.Errorf("version %q must be one of 7, 8, 8.1, 8.2, niji 6, niji 7, niji 8", p.Version)
+		return nil, fmt.Errorf("version %q must be one of 7, 8, 8.1, 8.2, 9, niji 6, niji 7, niji 8", p.Version)
+	}
+	if p.Thinking && p.Version != "" && p.Version != "9" {
+		return nil, fmt.Errorf("thinking requires version 9")
 	}
 	if m := nijiRE.FindStringSubmatch(p.Version); m != nil && m[1] == "8" && (len(p.Cref) > 0 || p.Cw != nil) {
 		return nil, fmt.Errorf("niji 8 does not support cref or cw")
@@ -188,7 +192,7 @@ func (p Params) String() string {
 		add("--profile", p.Profile)
 	}
 	if p.StyleRaw {
-		if p.Version == "8.2" {
+		if p.Version == "8.2" || p.Version == "9" {
 			add("--raw")
 		} else {
 			add("--style", "raw")
@@ -196,6 +200,9 @@ func (p Params) String() string {
 	}
 	if p.HD {
 		add("--hd")
+	}
+	if p.Thinking {
+		add("--thinking")
 	}
 	if raw := strings.TrimSpace(p.Raw); raw != "" {
 		add(raw)
@@ -257,6 +264,8 @@ func (p Params) structuredHas(flag string) bool {
 		return p.Profile != ""
 	case "--hd":
 		return p.HD
+	case "--thinking":
+		return p.Thinking
 	case "--style", "--raw":
 		return p.StyleRaw
 	}

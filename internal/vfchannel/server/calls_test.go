@@ -133,3 +133,15 @@ func TestListenerAuthSeparation(t *testing.T) {
 		}
 	}
 }
+func TestV9ThinkingValidation(t *testing.T) {
+	s := fixture(t)
+	ctx := context.Background()
+	v9 := Request{Organization: "org", Project: "project", User: "user", Task: "task-v9", Key: "v9-think", Capability: "mj.v9.generate", Model: "midjourney-v9", Parameters: map[string]any{"prompt": "complex engine diagram", "raw": true, "hd": true, "thinking": true}}
+	if _, e := s.Submit(ctx, v9); e != nil {
+		t.Fatal("v9 thinking rejected:", e)
+	}
+	v82Think := Request{Organization: "org", Project: "project", User: "user", Task: "task-v82", Key: "v82-think", Capability: "mj.v8_2.generate", Model: "midjourney-v8.2", Parameters: map[string]any{"prompt": "test", "thinking": true}}
+	if _, e := s.Submit(ctx, v82Think); e == nil {
+		t.Fatal("thinking accepted on v8.2")
+	}
+}

@@ -89,7 +89,7 @@ func Load(path, validation string) (*Catalog, error) {
 	return &c, nil
 }
 func executable(c Capability) bool {
-	return c.Operation == "image.generate" && ((c.ID == "mj.v8_2.generate" && c.Model == "midjourney-v8.2") || (c.ID == "mj.niji_8.generate" && c.Model == "midjourney-niji-8"))
+	return c.Operation == "image.generate" && ((c.ID == "mj.v9.generate" && c.Model == "midjourney-v9") || (c.ID == "mj.v8_2.generate" && c.Model == "midjourney-v8.2") || (c.ID == "mj.niji_8.generate" && c.Model == "midjourney-niji-8"))
 }
 func (c *Catalog) Gate(t *store.Tx, r server.Request) error {
 	denied := func() error { return &server.Error{Code: "capability_not_supported", Status: 422} }

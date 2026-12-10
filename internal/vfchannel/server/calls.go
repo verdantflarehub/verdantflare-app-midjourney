@@ -269,23 +269,34 @@ func (s *Service) Submit(ctx context.Context, r Request) (Call, error) {
 }
 func validate(r Request) error {
 	var p struct {
-		AR      string `json:"ar"`
-		HD      bool   `json:"hd"`
-		Raw     bool   `json:"raw"`
-		Seed    *int64 `json:"seed"`
-		Stylize *int   `json:"stylize"`
-		Chaos   *int   `json:"chaos"`
-		Stealth bool   `json:"stealth"`
+		AR       string `json:"ar"`
+		HD       bool   `json:"hd"`
+		Raw      bool   `json:"raw"`
+		Thinking bool   `json:"thinking"`
+		Seed     *int64 `json:"seed"`
+		Stylize  *int   `json:"stylize"`
+		Chaos    *int   `json:"chaos"`
+		Stealth  bool   `json:"stealth"`
 	}
 	b, err := json.Marshal(r.Parameters)
 	if err != nil || json.Unmarshal(b, &p) != nil {
 		return failure("invalid_field", 422)
 	}
-	version := "8.2"
-	if r.Model == "midjourney-niji-8" {
+	version := "9"
+	switch r.Model {
+	case "", "midjourney-v9":
+		version = "9"
+	case "midjourney-v8.2":
+		version = "8.2"
+	case "midjourney-niji-8":
 		version = "niji 8"
+	default:
+		return failure("invalid_field", 422)
 	}
-	if _, err = (mjapi.Params{Version: version, AR: p.AR, HD: p.HD, StyleRaw: p.Raw, Seed: p.Seed, Stylize: p.Stylize, Chaos: p.Chaos}).Validate(); err != nil {
+	if p.Thinking && version != "9" {
+		return failure("unsupported_parameter", 422)
+	}
+	if _, err = (mjapi.Params{Version: version, AR: p.AR, HD: p.HD, StyleRaw: p.Raw, Thinking: p.Thinking, Seed: p.Seed, Stylize: p.Stylize, Chaos: p.Chaos}).Validate(); err != nil {
 		return failure("invalid_field", 422)
 	}
 	if _, ok := r.Parameters["upscale"]; ok {
@@ -293,7 +304,7 @@ func validate(r Request) error {
 	}
 	for k := range r.Parameters {
 		switch k {
-		case "prompt", "speed", "ar", "hd", "raw", "seed", "stylize", "chaos", "stealth":
+		case "prompt", "speed", "ar", "hd", "raw", "thinking", "seed", "stylize", "chaos", "stealth":
 		default:
 			return failure("unsupported_parameter", 422)
 		}

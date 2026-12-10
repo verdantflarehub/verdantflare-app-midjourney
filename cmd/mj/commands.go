@@ -169,7 +169,8 @@ type paramFlags struct {
 	cw                                             *int
 	quality                                        *float64
 	sref, oref, cref, image                        *multiString
-	tile, styleRaw, stealth, strong, wait, watchWS *bool
+	tile, styleRaw, hd, thinking, stealth, strong  *bool
+	wait, watchWS                                  *bool
 	index                                          *int
 	download                                       *string
 	jsonOut                                        *bool
@@ -187,7 +188,7 @@ func newImagineFlags() *paramFlags {
 	fs := flag.NewFlagSet("imagine", flag.ExitOnError)
 	pf := &paramFlags{fs: fs, sref: &multiString{}, oref: &multiString{}, cref: &multiString{}, image: &multiString{}}
 	pf.ar = fs.String("ar", "", "aspect ratio W:H")
-	pf.version = fs.String("version", "", "model version: 7,8,8.1,8.2,niji 6,niji 7,niji 8")
+	pf.version = fs.String("version", "", "model version: 7,8,8.1,8.2,9,niji 6,niji 7,niji 8")
 	pf.stylize = fs.Int("stylize", 0, "0..1000")
 	pf.chaos = fs.Int("chaos", 0, "0..100")
 	pf.weird = fs.Int("weird", 0, "0..3000")
@@ -206,6 +207,8 @@ func newImagineFlags() *paramFlags {
 	pf.cw = fs.Int("cw", 0, "character weight 0..100")
 	pf.profile = fs.String("profile", "", "personalization profile id")
 	pf.styleRaw = fs.Bool("style-raw", false, "minimal styling")
+	pf.hd = fs.Bool("hd", false, "high definition")
+	pf.thinking = fs.Bool("thinking", false, "V9 thinking mode")
 	pf.raw = fs.String("raw", "", "verbatim trailing params")
 	pf.mode = fs.String("mode", "fast", "fast|relax|turbo")
 	pf.stealth = fs.Bool("stealth", false, "private/stealth (Pro/Mega)")
@@ -221,7 +224,7 @@ func (pf *paramFlags) params() mjapi.Params {
 	pf.fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
 	p := mjapi.Params{
 		AR: *pf.ar, Version: *pf.version, Profile: *pf.profile,
-		Tile: *pf.tile, StyleRaw: *pf.styleRaw, Raw: *pf.raw,
+		Tile: *pf.tile, StyleRaw: *pf.styleRaw, HD: *pf.hd, Thinking: *pf.thinking, Raw: *pf.raw,
 		Sref: []string(*pf.sref), Oref: []string(*pf.oref), Cref: []string(*pf.cref),
 	}
 	if *pf.no != "" {

@@ -277,7 +277,8 @@ func toolList() []map[string]any {
 		{"name": "midjourney_imagine", "description": "Generate a 4-image grid from a text prompt. Waits for completion and returns CDN image URLs.",
 			"inputSchema": obj(map[string]any{
 				"prompt": str, "ar": str, "version": str, "mode": str, "stealth": boolean,
-				"stylize": integer, "chaos": integer, "seed": integer, "no": str, "raw": str,
+				"stylize": integer, "chaos": integer, "seed": integer, "no": str,
+				"hd": boolean, "style_raw": boolean, "thinking": boolean, "raw": str,
 				"wait": boolean, "download_dir": str,
 			}, "prompt")},
 		{"name": "midjourney_variation", "description": "Create a variation of a grid cell (index 1-4).",
@@ -791,7 +792,14 @@ func getFloatDef(m map[string]any, k string, def float64) float64 {
 }
 
 func argsToParams(m map[string]any) mjapi.Params {
-	p := mjapi.Params{AR: getStr(m, "ar"), Version: getStr(m, "version"), Raw: getStr(m, "raw")}
+	p := mjapi.Params{
+		AR:       getStr(m, "ar"),
+		Version:  getStr(m, "version"),
+		HD:       getBool(m, "hd"),
+		StyleRaw: getBool(m, "style_raw"),
+		Thinking: getBool(m, "thinking"),
+		Raw:      getStr(m, "raw"),
+	}
 	if v := getStr(m, "no"); v != "" {
 		p.No = splitCSV(v)
 	}

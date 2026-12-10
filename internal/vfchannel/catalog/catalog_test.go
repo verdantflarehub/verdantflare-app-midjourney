@@ -73,4 +73,10 @@ func TestValidationQuotaConcurrentAndRestart(t *testing.T) {
 	if ParseValidation(string(turboRaw), now).Digest != "" {
 		t.Fatal("turbo speed accepted")
 	}
+	v9Raw, _ := json.Marshal(Validation{Capabilities: []string{"mj.v9.generate"}, ProjectIDs: []string{"project"}, MaxCalls: 2, ExpiresAt: now.Add(time.Hour), Speed: "fast"})
+	v9Cat := Catalog{Capabilities: []Capability{{ID: "mj.v9.generate", Model: "midjourney-v9", Operation: "image.generate", State: "adapter_connected_unverified"}}, Validation: ParseValidation(string(v9Raw), now)}
+	v9Req := server.Request{Capability: "mj.v9.generate", Model: "midjourney-v9", Project: "project", Validation: true, Digest: v9Cat.Validation.Digest, Parameters: map[string]any{"speed": "fast", "thinking": true}}
+	if err = db.Write(context.Background(), func(tx *store.Tx) error { return v9Cat.Gate(tx, v9Req) }); err != nil {
+		t.Fatal("v9 gate rejected:", err)
+	}
 }

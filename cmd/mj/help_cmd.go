@@ -15,13 +15,13 @@ var commandHelp = map[string]string{
 
 Flags:
   --ar W:H              aspect ratio (e.g. 3:2)
-  --version V           model: 7, 8, 8.1, 8.2, niji 6, niji 7, niji 8
+  --version V           model: 7, 8, 8.1, 8.2, 9, niji 6, niji 7, niji 8
   --mode M             fast|relax|turbo (relax/turbo are plan-gated)
   --stealth            private generation (Pro/Mega)
   --stylize N          0..1000      --chaos N   0..100      --weird N  0..3000
   --quality Q          0.25|0.5|1|2|4              --seed N  0..4294967295
   --no a,b             negative terms (comma-separated)
-  --tile               --stop N (10..100)   --style-raw   --raw "..."
+  --tile               --stop N (10..100)   --style-raw   --hd   --thinking   --raw "..."
   --sref U.. --sw N --sv N   --oref U.. --ow N   --cref U.. --cw N   --profile ID
   --image FILE|URL     image prompt (repeatable; local files are uploaded)
   --wait               block until the job completes
