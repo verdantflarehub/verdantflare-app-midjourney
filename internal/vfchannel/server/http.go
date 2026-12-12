@@ -2,6 +2,7 @@ package server
 
 import (
 	"crypto/subtle"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"github.com/ehmo/mj/internal/vfchannel/media"
@@ -53,6 +54,17 @@ func WriteError(w http.ResponseWriter, err error, management bool) {
 		detail["account_id"] = account
 	}
 	JSON(w, status, map[string]any{"schema_version": 1, "error": detail})
+}
+
+// writeReadError answers call_not_found only when the row truly does not
+// exist: callers treat that 404 as proof the call was never admitted, so
+// storage failures must stay a retryable 503.
+func writeReadError(w http.ResponseWriter, e error) {
+	if errors.Is(e, sql.ErrNoRows) {
+		WriteError(w, failure("call_not_found", 404), false)
+		return
+	}
+	WriteError(w, e, false)
 }
 func (a Auth) Execution(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -116,7 +128,7 @@ func (s *Service) Execution(a Auth) http.Handler {
 	readCall := func(w http.ResponseWriter, r *http.Request, id string, byKey bool) {
 		c, e := s.Get(r.Context(), id, byKey)
 		if e != nil {
-			WriteError(w, failure("call_not_found", 404), false)
+			writeReadError(w, e)
 			return
 		}
 		JSON(w, 200, c)
@@ -129,7 +141,7 @@ func (s *Service) Execution(a Auth) http.Handler {
 		}
 		c, e := s.Get(r.Context(), id, false)
 		if e != nil {
-			WriteError(w, failure("call_not_found", 404), false)
+			writeReadError(w, e)
 			return
 		}
 		if c.State != "succeeded" || i > len(c.Outputs) {
