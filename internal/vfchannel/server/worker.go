@@ -203,11 +203,7 @@ func (s *Service) StepAccount(ctx context.Context, account string, w Worker) err
 func (s *Service) failRunning(ctx context.Context, c Call, reason string) error {
 	return s.Store.Write(ctx, func(t *store.Tx) error {
 		result, err := t.Exec("UPDATE calls SET state='failed',reason_code=?,finished_at=?,revision=revision+1 WHERE call_id=? AND revision=? AND state='running'", reason, store.Stamp(), c.ID, c.Revision)
-		if err = store.CheckCAS(result, err); err != nil {
-			return err
-		}
-		_, err = t.Exec("UPDATE prompt_vault SET expires_at=? WHERE call_id=?", time.Now().UTC().Add(24*time.Hour).Format(time.RFC3339Nano), c.ID)
-		return err
+		return store.CheckCAS(result, err)
 	})
 }
 

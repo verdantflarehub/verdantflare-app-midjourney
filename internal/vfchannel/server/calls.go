@@ -529,10 +529,6 @@ func (s *Service) CommitOutputs(ctx context.Context, m media.Manifest) error {
 			}
 		}
 		r, e := t.Exec("UPDATE calls SET state='succeeded',reason_code='',finished_at=?,revision=revision+1 WHERE call_id=? AND revision=?", store.Stamp(), c.ID, c.Revision)
-		if e = store.CheckCAS(r, e); e != nil {
-			return e
-		}
-		_, e = t.Exec("UPDATE prompt_vault SET expires_at=? WHERE call_id=?", time.Now().UTC().Add(24*time.Hour).Format(time.RFC3339Nano), c.ID)
-		return e
+		return store.CheckCAS(r, e)
 	})
 }

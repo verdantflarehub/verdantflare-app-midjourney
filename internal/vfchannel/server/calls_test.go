@@ -145,3 +145,62 @@ func TestV9ThinkingValidation(t *testing.T) {
 		t.Fatal("thinking accepted on v8.2")
 	}
 }
+
+func TestPromptsNeverExpireAfter24h(t *testing.T) {
+	s := fixture(t)
+	s.Root = t.TempDir()
+	ctx := context.Background()
+
+	// 1. Succeeded call
+	okReq := request("keep-ok")
+	okReq.Parameters["prompt"] = "永久保留成功任务完整提示词"
+	okCall, err := s.Submit(ctx, okReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := &fakeWorker{}
+	for i := 0; i < 2; i++ {
+		if err = s.StepAccount(ctx, "default", w); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// 2. Failed call
+	failReq := request("keep-fail")
+	failReq.Parameters["prompt"] = "永久保留失败任务完整提示词"
+	failCall, err := s.Submit(ctx, failReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.Claim(ctx, failCall.ID, time.Now().Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.SubmissionResult(ctx, failCall.ID, "", 422, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	// Advance 365 days and run both CleanPrompts and CleanExpired.
+	future := time.Now().Add(365 * 24 * time.Hour)
+	if err = s.Store.CleanPrompts(ctx, future); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.CleanExpired(ctx, future); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, want := range []struct {
+		id, prompt string
+	}{
+		{okCall.ID, "永久保留成功任务完整提示词"},
+		{failCall.ID, "永久保留失败任务完整提示词"},
+	} {
+		var gotPrompt string
+		var expiresAt *string
+		if err = s.Store.DB.QueryRow("SELECT prompt, expires_at FROM prompt_vault WHERE call_id=?", want.id).Scan(&gotPrompt, &expiresAt); err != nil {
+			t.Fatalf("prompt deleted for %s: %v", want.id, err)
+		}
+		if gotPrompt != want.prompt || expiresAt != nil {
+			t.Fatalf("call %s prompt=%q expires_at=%v", want.id, gotPrompt, expiresAt)
+		}
+	}
+}

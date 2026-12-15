@@ -356,14 +356,59 @@ func hasAnyOutputFileOnDisk(root, callID string) bool {
 	return false
 }
 
+func clearSubmissionUnknownPauseIfIdle(t *store.Tx, accountID string) error {
+	var remaining int
+	if err := t.Row("SELECT count(*) FROM calls WHERE account_id=? AND state='acceptance_unknown'", accountID).Scan(&remaining); err != nil {
+		return err
+	}
+	if remaining > 0 {
+		return nil
+	}
+	acc, err := store.FindAccount(t, accountID)
+	if err != nil {
+		return err
+	}
+	if _, ok := acc.Pause.Blocks["submission_unknown"]; !ok {
+		return nil
+	}
+	delete(acc.Pause.Blocks, "submission_unknown")
+	return store.SavePause(t, acc)
+}
+
+type cleanupRequestItem struct {
+	CallID string `json:"call_id"`
+	Kind   string `json:"kind"`
+}
+
+type submitInputItem struct {
+	ArtifactID   string `json:"artifact_id"`
+	InputID      string `json:"input_id"`
+	SourceCallID string `json:"source_call_id"`
+	OutputIdx    int    `json:"output_idx"`
+	DataURL      string `json:"data_url"`
+}
+
+type submitParamsPayload struct {
+	AspectRatio string `json:"aspect_ratio"`
+	Speed       string `json:"speed"`
+	Raw         bool   `json:"raw"`
+	Thinking    bool   `json:"thinking"`
+	HD          bool   `json:"hd"`
+	Stealth     bool   `json:"stealth"`
+	Seed        *int   `json:"seed"`
+	Stylize     *int   `json:"stylize"`
+	Weird       *int   `json:"weird"`
+	Chaos       *int   `json:"chaos"`
+	Sref        string `json:"sref"`
+	Sw          *int   `json:"sw"`
+	No          string `json:"no"`
+	Personalize string `json:"personalize"`
+}
+
 func (a *API) workbenchRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/calls/cleanup", func(w http.ResponseWriter, r *http.Request) {
-		type cleanupItem struct {
-			CallID string `json:"call_id"`
-			Kind   string `json:"kind"`
-		}
 		var req struct {
-			Items []cleanupItem `json:"items"`
+			Items []cleanupRequestItem `json:"items"`
 		}
 		if decode(w, r, 65536, &req) != nil || len(req.Items) < 1 || len(req.Items) > 200 {
 			server.WriteError(w, &server.Error{Code: "INVALID_FIELD", Status: 422}, true)
@@ -380,6 +425,10 @@ func (a *API) workbenchRoutes(mux *http.ServeMux) {
 			req.Items[i].CallID = id
 			req.Items[i].Kind = kind
 			seen[id] = true
+		}
+		if a.imageMCPEnabled() {
+			a.handleImageMCPCleanup(w, r, req.Items)
+			return
 		}
 		root, _ := a.dataRoot()
 		now := time.Now().UTC()
@@ -405,9 +454,14 @@ func (a *API) workbenchRoutes(mux *http.ServeMux) {
 					return err
 				}
 				if len(c.Outputs) > 0 {
-					if c.State != "succeeded" && (c.State == "failed" || c.State == "rejected" || c.State == "cancelled") && outputsOnDisk(root, c.ID, c.Outputs) {
+					if c.State != "succeeded" && (c.State == "failed" || c.State == "rejected" || c.State == "cancelled" || c.State == "acceptance_unknown") && outputsOnDisk(root, c.ID, c.Outputs) {
 						if _, err = t.Exec("UPDATE calls SET state='succeeded',reason_code='',gallery_hidden=0,revision=revision+1 WHERE call_id=? AND organization_id=?", c.ID, a.Store.Organization); err != nil {
 							return err
+						}
+						if c.State == "acceptance_unknown" {
+							if err = clearSubmissionUnknownPauseIfIdle(t, c.Account); err != nil {
+								return err
+							}
 						}
 						recovered++
 					} else {
@@ -431,6 +485,49 @@ func (a *API) workbenchRoutes(mux *http.ServeMux) {
 					removed++
 					continue
 				}
+				if item.Kind == "review" {
+					finished := store.Stamp()
+					nextState, reason := "failed", "confirmed_not_accepted"
+					var accepted any = false
+					switch c.State {
+					case "acceptance_unknown":
+						nextState, reason = "failed", "confirmed_not_accepted"
+						accepted = false
+					case "queued":
+						nextState, reason = "cancelled", "cleanup_stale"
+						accepted = false
+					case "submitting", "running":
+						nextState, reason = "failed", "cleanup_stale"
+						accepted = nil
+					default:
+						kept++
+						continue
+					}
+					if _, err = t.Exec(
+						"UPDATE calls SET state=?,accepted=COALESCE(?,accepted),reason_code=?,finished_at=?,gallery_hidden=1,revision=revision+1 WHERE call_id=? AND organization_id=?",
+						nextState, accepted, reason, finished, c.ID, a.Store.Organization,
+					); err != nil {
+						return err
+					}
+					if _, err = t.Exec("UPDATE prompt_vault SET expires_at=? WHERE call_id=?", now.Add(24*time.Hour).Format(time.RFC3339Nano), c.ID); err != nil {
+						return err
+					}
+					if err = store.Audit(t, c.Account, "system", "cleanup_review", map[string]string{
+						"call_id":        c.ID,
+						"previous_state": c.State,
+						"next_state":     nextState,
+						"reason_code":    reason,
+					}); err != nil {
+						return err
+					}
+					if c.State == "acceptance_unknown" {
+						if err = clearSubmissionUnknownPauseIfIdle(t, c.Account); err != nil {
+							return err
+						}
+					}
+					removed++
+					continue
+				}
 				kept++
 			}
 			return nil
@@ -449,20 +546,41 @@ func (a *API) workbenchRoutes(mux *http.ServeMux) {
 
 	mux.HandleFunc("POST /v1/calls/inputs", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
-			DataURL string `json:"data_url"`
+			DataURL   string `json:"data_url"`
+			Filename  string `json:"filename"`
+			ProjectID string `json:"project_id"`
 		}
 		if decode(w, r, 1<<20, &req) != nil || strings.TrimSpace(req.DataURL) == "" {
 			server.WriteError(w, &server.Error{Code: "INVALID_FIELD", Status: 422}, true)
 			return
 		}
-		root, err := a.dataRoot()
-		if err != nil {
-			server.WriteError(w, err, true)
-			return
-		}
 		raw, info, err := parseImageDataURL(req.DataURL)
 		if err != nil {
 			server.WriteError(w, &server.Error{Code: "INVALID_FIELD", Status: 422}, true)
+			return
+		}
+		if a.imageMCPEnabled() {
+			up, err := a.uploadImageMCPArtifact(r, req.ProjectID, req.Filename, raw, info)
+			if err != nil {
+				server.WriteError(w, err, true)
+				return
+			}
+			server.JSON(w, 200, map[string]any{
+				"schema_version": 1,
+				"input_id":       up.ArtifactID,
+				"artifact_id":    up.ArtifactID,
+				"project_id":     up.ProjectID,
+				"sha256":         up.SHA256,
+				"mime":           up.MIME,
+				"mime_type":      up.MIME,
+				"width":          up.Width,
+				"height":         up.Height,
+			})
+			return
+		}
+		root, err := a.dataRoot()
+		if err != nil {
+			server.WriteError(w, err, true)
 			return
 		}
 		dir := filepath.Join(root, "staged_inputs")
@@ -493,14 +611,41 @@ func (a *API) workbenchRoutes(mux *http.ServeMux) {
 
 	mux.HandleFunc("POST /v1/calls/media", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
-			CallID string `json:"call_id"`
-			Kind   string `json:"kind"`
-			Idx    int    `json:"idx"`
-			Thumb  bool   `json:"thumb"`
+			CallID     string `json:"call_id"`
+			ArtifactID string `json:"artifact_id"`
+			Kind       string `json:"kind"`
+			Idx        *int   `json:"idx"`
+			Index      *int   `json:"index"`
+			Thumb      bool   `json:"thumb"`
 		}
-		if decode(w, r, 64<<10, &req) != nil || !callIDPattern.MatchString(req.CallID) || (req.Kind != "output" && req.Kind != "input") {
+		if decode(w, r, 64<<10, &req) != nil {
 			server.WriteError(w, &server.Error{Code: "INVALID_FIELD", Status: 422}, true)
 			return
+		}
+		if req.Kind == "" && strings.TrimSpace(req.ArtifactID) != "" {
+			req.Kind = "output"
+		}
+		if req.Kind != "output" && req.Kind != "input" {
+			server.WriteError(w, &server.Error{Code: "INVALID_FIELD", Status: 422}, true)
+			return
+		}
+		if a.imageMCPEnabled() && (strings.TrimSpace(req.ArtifactID) != "" || !callIDPattern.MatchString(req.CallID)) {
+			a.handleImageMCPMedia(w, r, req.CallID, req.ArtifactID, req.Kind, req.Idx, req.Index, req.Thumb)
+			return
+		}
+		if !callIDPattern.MatchString(req.CallID) {
+			server.WriteError(w, &server.Error{Code: "INVALID_FIELD", Status: 422}, true)
+			return
+		}
+		localIdx := 0
+		if req.Idx != nil {
+			localIdx = *req.Idx
+		} else if req.Index != nil {
+			if req.Kind == "input" && *req.Index >= 1 {
+				localIdx = *req.Index - 1
+			} else {
+				localIdx = *req.Index
+			}
 		}
 		root, err := a.dataRoot()
 		if err != nil {
@@ -513,9 +658,9 @@ func (a *API) workbenchRoutes(mux *http.ServeMux) {
 			resolvedIdx int
 		)
 		if req.Kind == "output" {
-			raw, info, resolvedIdx, err = a.readCallOutputBytes(r, root, req.CallID, req.Idx)
+			raw, info, resolvedIdx, err = a.readCallOutputBytes(r, root, req.CallID, localIdx)
 		} else {
-			raw, info, resolvedIdx, err = a.readCallInputBytes(r, root, req.CallID, req.Idx)
+			raw, info, resolvedIdx, err = a.readCallInputBytes(r, root, req.CallID, localIdx)
 		}
 		if err != nil {
 			server.WriteError(w, err, true)
@@ -544,39 +689,22 @@ func (a *API) workbenchRoutes(mux *http.ServeMux) {
 	})
 
 	mux.HandleFunc("POST /v1/calls/submit", func(w http.ResponseWriter, r *http.Request) {
-		type submitInput struct {
-			InputID      string `json:"input_id"`
-			SourceCallID string `json:"source_call_id"`
-			OutputIdx    int    `json:"output_idx"`
-			DataURL      string `json:"data_url"`
-		}
-		type submitParams struct {
-			AspectRatio string `json:"aspect_ratio"`
-			Speed       string `json:"speed"`
-			Raw         bool   `json:"raw"`
-			Thinking    bool   `json:"thinking"`
-			Stylize     *int   `json:"stylize"`
-			Weird       *int   `json:"weird"`
-			Chaos       *int   `json:"chaos"`
-			Sref        string `json:"sref"`
-			Sw          *int   `json:"sw"`
-			No          string `json:"no"`
-			Personalize string `json:"personalize"`
-		}
 		var req struct {
-			OperationID string        `json:"operation_id"`
-			AccountID   string        `json:"account_id"`
-			ModelID     string        `json:"model_id"`
-			Mode        string        `json:"mode"`
-			Prompt      string        `json:"prompt"`
-			Params      submitParams  `json:"params"`
-			Inputs      []submitInput `json:"inputs"`
+			OperationID string              `json:"operation_id"`
+			ProjectID   string              `json:"project_id"`
+			AccountID   string              `json:"account_id"`
+			ModelID     string              `json:"model_id"`
+			Mode        string              `json:"mode"`
+			Prompt      string              `json:"prompt"`
+			Params      submitParamsPayload `json:"params"`
+			InputIDs    []string            `json:"input_ids"`
+			Inputs      []submitInputItem   `json:"inputs"`
 		}
 		if decode(w, r, 1<<20, &req) != nil {
 			server.WriteError(w, &server.Error{Code: "INVALID_FIELD", Status: 422}, true)
 			return
 		}
-		if a.Service == nil {
+		if !a.imageMCPEnabled() && a.Service == nil {
 			server.WriteError(w, &server.Error{Code: "CHANNEL_UNAVAILABLE", Status: 409}, true)
 			return
 		}
@@ -606,16 +734,17 @@ func (a *API) workbenchRoutes(mux *http.ServeMux) {
 			server.WriteError(w, &server.Error{Code: "INVALID_FIELD", Status: 422}, true)
 			return
 		}
+		totalInputRefs := len(req.Inputs) + len(req.InputIDs)
 		if mode == "edit" {
 			if modelID == "midjourney-v9" {
 				server.WriteError(w, &server.Error{Code: "CAPABILITY_NOT_SUPPORTED", Status: 422}, true)
 				return
 			}
-			if len(req.Inputs) < 1 || len(req.Inputs) > 4 {
+			if totalInputRefs < 1 || totalInputRefs > 4 {
 				server.WriteError(w, &server.Error{Code: "INVALID_FIELD", Status: 422}, true)
 				return
 			}
-		} else if len(req.Inputs) > 4 {
+		} else if totalInputRefs > 4 {
 			server.WriteError(w, &server.Error{Code: "INVALID_FIELD", Status: 422}, true)
 			return
 		}
@@ -638,6 +767,11 @@ func (a *API) workbenchRoutes(mux *http.ServeMux) {
 			capabilityID = "mj.niji_8.edit"
 		default:
 			server.WriteError(w, &server.Error{Code: "CAPABILITY_NOT_SUPPORTED", Status: 422}, true)
+			return
+		}
+
+		if a.imageMCPEnabled() {
+			a.handleImageMCPSubmit(w, r, opID, req.ProjectID, req.AccountID, modelID, mode, prompt, capabilityID, req.Params, req.InputIDs, req.Inputs)
 			return
 		}
 

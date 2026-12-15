@@ -98,6 +98,9 @@ func Open(ctx context.Context, path, organization string) (*Store, error) {
 		if err := ensureGalleryHiddenColumn(t); err != nil {
 			return err
 		}
+		if _, err := t.Exec("UPDATE prompt_vault SET expires_at=NULL WHERE expires_at IS NOT NULL"); err != nil {
+			return err
+		}
 		// Additional indexes enforce constraints independently of application code.
 		if _, err := t.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS calls_resubmit_once ON calls(resubmit_of) WHERE resubmit_of IS NOT NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS calls_job_once ON calls(account_id,provider_job_id) WHERE provider_job_id <> '';`); err != nil {
@@ -237,10 +240,9 @@ func (s *Store) Recover(ctx context.Context) error {
 	})
 }
 func (s *Store) CleanPrompts(ctx context.Context, now time.Time) error {
-	return s.Write(ctx, func(t *Tx) error {
-		_, err := t.Exec("DELETE FROM prompt_vault WHERE expires_at IS NOT NULL AND expires_at < ? AND call_id IN (SELECT call_id FROM calls WHERE state IN ('succeeded','failed','cancelled'))", now.UTC().Format(time.RFC3339Nano))
-		return err
-	})
+	_ = ctx
+	_ = now
+	return nil
 }
 func Quota(t *Tx, digest, capability string, max int) error {
 	if max < 1 {

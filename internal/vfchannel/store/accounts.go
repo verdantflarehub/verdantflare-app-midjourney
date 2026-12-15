@@ -139,10 +139,6 @@ func UpdateAccount(t *Tx, id string, revision int64, label string, enabled bool,
 	}
 	if !enabled {
 		_, e = t.Exec("UPDATE calls SET state='failed',accepted=0,reason_code='account_disabled',finished_at=?,revision=revision+1 WHERE account_id=? AND state='queued' AND account_pinned=1", Stamp(), id)
-		if e != nil {
-			return e
-		}
-		_, e = t.Exec("UPDATE prompt_vault SET expires_at=? WHERE call_id IN (SELECT call_id FROM calls WHERE account_id=? AND reason_code='account_disabled' AND state='failed')", time.Now().UTC().Add(24*time.Hour).Format(time.RFC3339Nano), id)
 	}
 	return e
 }

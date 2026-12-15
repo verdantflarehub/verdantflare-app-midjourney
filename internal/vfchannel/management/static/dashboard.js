@@ -96,6 +96,7 @@ const state = {
   thinkingOn: true,
   studioRefs: [],
   activeTaskId: "",
+  defaultProjectId: "",
   selectedCellIdx: 0,
   stageView: "quad",
   submitting: false,
@@ -109,7 +110,6 @@ let renderSerial = 0;
 let currentRoute = "";
 let pollTimer = null;
 let cleanupCandidates = [];
-let cleanupSnapshot = [];
 let cleanupBusy = false;
 
 async function api(path, method = "GET", body) {
@@ -179,7 +179,34 @@ function fetchRecords(kind, payload) {
   return api(kind + "/search", "POST", payload);
 }
 
-function mediaKey(callId, kind, idx, thumb) {
+function candidateArtifactId(item, oneBasedIdx = 1) {
+  const outs = item?.call?.outputs;
+  if (!Array.isArray(outs) || !outs.length) return "";
+  const exact = outs.find((o) => o && Number(o.index) === Number(oneBasedIdx));
+  if (exact?.artifact_id) return exact.artifact_id;
+  const fallback = outs[oneBasedIdx - 1];
+  return fallback?.artifact_id || "";
+}
+
+function syncDefaultProjectId(doc) {
+  const inferred =
+    doc?.default_project_id ||
+    doc?.items?.find((x) => x?.project_id || x?.call?.project_id)?.project_id ||
+    doc?.items?.find((x) => x?.call?.project_id)?.call?.project_id ||
+    "";
+  if (inferred) {
+    state.defaultProjectId = inferred;
+    const el = $("projectIdInput");
+    if (el && !el.value.trim()) {
+      el.value = inferred;
+    }
+  }
+}
+
+function mediaKey(callId, kind, idx, thumb, artifactId = "") {
+  if (artifactId) {
+    return `art:${artifactId}:${thumb ? "1" : "0"}`;
+  }
   return `${callId}:${kind}:${idx}:${thumb ? "1" : "0"}`;
 }
 
@@ -189,6 +216,7 @@ function pumpMediaQueue() {
     activeMediaLoads++;
     api("calls/media", "POST", {
       call_id: job.callId,
+      ...(job.artifactId ? { artifact_id: job.artifactId } : {}),
       kind: job.kind,
       idx: job.idx,
       thumb: job.thumb,
@@ -210,8 +238,8 @@ function pumpMediaQueue() {
   }
 }
 
-function loadMedia(callId, kind, idx, thumb = true) {
-  const key = mediaKey(callId, kind, idx, thumb);
+function loadMedia(callId, kind, idx, thumb = true, artifactId = "") {
+  const key = mediaKey(callId, kind, idx, thumb, artifactId);
   if (mediaCache.has(key)) {
     return Promise.resolve(mediaCache.get(key));
   }
@@ -219,7 +247,7 @@ function loadMedia(callId, kind, idx, thumb = true) {
     return mediaInflight.get(key);
   }
   const promise = new Promise((resolve) => {
-    mediaQueue.push({ key, callId, kind, idx, thumb, resolve });
+    mediaQueue.push({ key, callId, artifactId, kind, idx, thumb, resolve });
     pumpMediaQueue();
   });
   mediaInflight.set(key, promise);
@@ -231,15 +259,16 @@ function hydrateLazyImages(root) {
   const imgs = root.querySelectorAll("img[data-media-call]");
   imgs.forEach((img) => {
     const callId = img.dataset.mediaCall;
+    const artifactId = img.dataset.mediaArtifact || "";
     const kind = img.dataset.mediaKind || "output";
     const idx = Number(img.dataset.mediaIdx || "1");
     const thumb = img.dataset.mediaThumb !== "0";
-    const cached = mediaCache.get(mediaKey(callId, kind, idx, thumb));
+    const cached = mediaCache.get(mediaKey(callId, kind, idx, thumb, artifactId));
     if (cached) {
       if (img.getAttribute("src") !== cached) img.src = cached;
       return;
     }
-    loadMedia(callId, kind, idx, thumb).then((url) => {
+    loadMedia(callId, kind, idx, thumb, artifactId).then((url) => {
       if (url && img.isConnected) {
         img.src = url;
       }
@@ -312,7 +341,7 @@ function callStatusBadge(item) {
 }
 
 function isRunningState(st) {
-  return st === "queued" || st === "submitting" || st === "running" || st === "acceptance_unknown";
+  return st === "queued" || st === "submitting" || st === "running";
 }
 
 function activeTask() {
@@ -451,7 +480,8 @@ function renderWorks() {
   });
   const cleanBtn = $("worksCleanBtn");
   if (cleanBtn) {
-    cleanBtn.disabled = cleanupCandidates.length === 0;
+    cleanBtn.disabled = cleanupBusy || cleanupCandidates.length === 0;
+    cleanBtn.textContent = cleanupBusy ? "清理中…" : "清理";
   }
 
   const grid = $("worksGrid");
@@ -470,7 +500,8 @@ function renderWorks() {
       const ar = item.params?.aspect_ratio || "1:1";
       const outLen = item.call.outputs?.length || 0;
       const hasThumb = item.call.state === "succeeded" && outLen > 0;
-      const cached = hasThumb ? mediaCache.get(mediaKey(callId, "output", 1, true)) : "";
+      const artId = hasThumb ? candidateArtifactId(item, 1) : "";
+      const cached = hasThumb ? mediaCache.get(mediaKey(callId, "output", 1, true, artId)) : "";
       const quadTag = outLen === 4 ? " · 4 候选" : "";
       const sourceLabel = item.params?.source === "studio-ui" ? "工作台" : "MCP";
       const promptSummary = item.prompt || "（提示词已过保留期）";
@@ -478,7 +509,7 @@ function renderWorks() {
         <div class="card-thumb">
           ${
             hasThumb
-              ? `<img ${cached ? `src="${esc(cached)}"` : ""} data-media-call="${esc(callId)}" data-media-kind="output" data-media-idx="1" data-media-thumb="1" alt="${esc(promptSummary)}" />`
+              ? `<img ${cached ? `src="${esc(cached)}"` : ""} data-media-call="${esc(callId)}" ${artId ? `data-media-artifact="${esc(artId)}"` : ""} data-media-kind="output" data-media-idx="1" data-media-thumb="1" alt="${esc(promptSummary)}" />`
               : `<div class="thumb-placeholder">${esc(badge.text)}</div>`
           }
           <span class="pill-overlay pill-status ${badge.cls}">${esc(badge.text)}</span>
@@ -567,10 +598,11 @@ function syncRailUI() {
     }
     state.studioRefs.forEach((ref, i) => {
       const tag = i === 0 ? "@底图" : `@图片${i + 1}`;
+      const artAttr = ref.artifactId ? ` data-media-artifact="${esc(ref.artifactId)}"` : "";
       const imgAttrs = ref.preview
         ? `src="${esc(ref.preview)}"`
         : ref.mediaCallId
-          ? `data-media-call="${esc(ref.mediaCallId)}" data-media-kind="${esc(ref.mediaKind || "output")}" data-media-idx="${esc(ref.mediaIdx ?? 1)}" data-media-thumb="1"`
+          ? `data-media-call="${esc(ref.mediaCallId)}"${artAttr} data-media-kind="${esc(ref.mediaKind || "output")}" data-media-idx="${esc(ref.mediaIdx ?? 1)}" data-media-thumb="1"`
           : "";
       tiles.push(`<div class="ref-tile">
         <img ${imgAttrs} alt="${esc(tag)}" />
@@ -603,9 +635,10 @@ function syncRailUI() {
       .slice(0, 24)
       .map((item) => {
         const cid = item.call.call_id;
-        const cached = mediaCache.get(mediaKey(cid, "output", 1, true));
-        return `<div class="hist-pick" data-pick-call="${esc(cid)}" title="${esc(cid)}">
-          <img ${cached ? `src="${esc(cached)}"` : ""} data-media-call="${esc(cid)}" data-media-kind="output" data-media-idx="1" data-media-thumb="1" alt="${esc(cid)}" />
+        const artId = candidateArtifactId(item, 1);
+        const cached = mediaCache.get(mediaKey(cid, "output", 1, true, artId));
+        return `<div class="hist-pick" data-pick-call="${esc(cid)}" ${artId ? `data-pick-artifact="${esc(artId)}"` : ""} title="${esc(cid)}">
+          <img ${cached ? `src="${esc(cached)}"` : ""} data-media-call="${esc(cid)}" ${artId ? `data-media-artifact="${esc(artId)}"` : ""} data-media-kind="output" data-media-idx="1" data-media-thumb="1" alt="${esc(cid)}" />
         </div>`;
       })
       .join("");
@@ -616,10 +649,95 @@ function syncRailUI() {
   $("promptCount").textContent = `${pVal.length} / 16000`;
 }
 
+function parseAspectRatio(arStr) {
+  if (!arStr) return null;
+  const parts = String(arStr).trim().split(":");
+  if (parts.length !== 2) return null;
+  const w = Number(parts[0]);
+  const h = Number(parts[1]);
+  if (!Number.isFinite(w) || !Number.isFinite(h) || w <= 0 || h <= 0) return null;
+  return w / h;
+}
+
+function applyQuadLayout(quadBox, outCount, cellAr) {
+  const safeAr = Number.isFinite(cellAr) && cellAr > 0 ? cellAr : 1;
+  let cols = 2;
+  let rows = 2;
+  if (outCount <= 1) {
+    cols = 1;
+    rows = 1;
+  } else if (outCount === 2) {
+    cols = 2;
+    rows = 1;
+  } else if (outCount === 3) {
+    if (safeAr < 1.1) {
+      cols = 3;
+      rows = 1;
+    } else {
+      cols = 2;
+      rows = 2;
+    }
+  } else if (safeAr < 0.9) {
+    cols = 4;
+    rows = 1;
+  }
+  quadBox.style.setProperty("--quad-cols", String(cols));
+  quadBox.style.setProperty("--quad-rows", String(rows));
+  quadBox.style.setProperty("--quad-ar", ((cols / rows) * safeAr).toFixed(4));
+}
+
+function syncLightboxImage() {
+  const dlg = $("lightbox-dialog");
+  const t = activeTask();
+  const outCount = t?.call?.state === "succeeded" ? t.call.outputs?.length || 0 : 0;
+  const showNav = outCount > 1;
+  $("lightboxPrevBtn").hidden = !showNav;
+  $("lightboxNextBtn").hidden = !showNav;
+  if (!t || outCount === 0) {
+    $("lightboxCounter").textContent = "";
+    return;
+  }
+  const cid = t.call.call_id;
+  const cellNum = state.selectedCellIdx + 1;
+  const artId = candidateArtifactId(t, cellNum);
+  $("lightboxCounter").textContent = `候选 #${cellNum} / ${outCount}`;
+  const cachedFull = mediaCache.get(mediaKey(cid, "output", cellNum, false, artId));
+  const cachedThumb = mediaCache.get(mediaKey(cid, "output", cellNum, true, artId));
+  const lbImg = $("lightbox-img");
+  if (cachedFull) {
+    lbImg.src = cachedFull;
+  } else {
+    if (cachedThumb) lbImg.src = cachedThumb;
+    loadMedia(cid, "output", cellNum, false, artId).then((fullUrl) => {
+      const cur = activeTask();
+      if (fullUrl && dlg.open && cur && cur.call.call_id === cid && state.selectedCellIdx + 1 === cellNum) {
+        lbImg.src = fullUrl;
+      }
+    });
+  }
+}
+
+function selectCell(idx) {
+  const t = activeTask();
+  const outCount = t?.call?.state === "succeeded" ? t.call.outputs?.length || 0 : 0;
+  if (!outCount) return;
+  state.selectedCellIdx = ((idx % outCount) + outCount) % outCount;
+  renderStage();
+  if ($("lightbox-dialog")?.open) {
+    syncLightboxImage();
+  }
+}
+
+function stepSelectedCell(delta) {
+  selectCell(state.selectedCellIdx + delta);
+}
+
 function renderStage() {
   const t = activeTask();
   const quadBox = $("quadBox");
+  const singleWrap = $("singleStageWrap");
   const singleImg = $("singleStageImg");
+  const singleDots = $("singleStageDots");
   const emptyBox = $("stageEmptyState");
   const filmstrip = $("filmstrip");
 
@@ -635,13 +753,14 @@ function renderStage() {
       const cid = item.call.call_id;
       const isCurrent = t && cid === t.call.call_id;
       const hasOut = item.call.state === "succeeded" && (item.call.outputs?.length || 0) > 0;
-      const cached = hasOut ? mediaCache.get(mediaKey(cid, "output", 1, true)) : "";
+      const artId = hasOut ? candidateArtifactId(item, 1) : "";
+      const cached = hasOut ? mediaCache.get(mediaKey(cid, "output", 1, true, artId)) : "";
       const badge = callStatusBadge(item);
       const running = isRunningState(item.call.state);
       return `<div class="film-thumb ${isCurrent ? "active" : ""} ${running ? "is-running" : ""}" data-film-call="${esc(cid)}" title="${esc(cid)}">
         ${
           hasOut
-            ? `<img ${cached ? `src="${esc(cached)}"` : ""} data-media-call="${esc(cid)}" data-media-kind="output" data-media-idx="1" data-media-thumb="1" alt="${esc(cid)}" />`
+            ? `<img ${cached ? `src="${esc(cached)}"` : ""} data-media-call="${esc(cid)}" ${artId ? `data-media-artifact="${esc(artId)}"` : ""} data-media-kind="output" data-media-idx="1" data-media-thumb="1" alt="${esc(cid)}" />`
             : `<span>${esc(badge.text)}</span>`
         }
       </div>`;
@@ -654,7 +773,7 @@ function renderStage() {
     $("editCurrentCellBtn").disabled = true;
     $("downloadCellBtn").disabled = true;
     quadBox.hidden = true;
-    singleImg.hidden = true;
+    singleWrap.hidden = true;
     emptyBox.hidden = false;
     emptyBox.innerHTML = `<div class="stage-empty-title">准备就绪</div><div class="stage-empty-sub">在左侧配置模型与提示词后点击生成，产出的 4 宫格候选将在此处居中呈现</div>`;
     return;
@@ -671,13 +790,15 @@ function renderStage() {
     $("editCurrentCellBtn").disabled = true;
     $("downloadCellBtn").disabled = true;
     quadBox.hidden = true;
-    singleImg.hidden = true;
+    singleWrap.hidden = true;
     emptyBox.hidden = false;
     const badge = callStatusBadge(t);
     const running = isRunningState(t.call.state);
     const sub = running
       ? "任务已入队并由对应会员槽位执行，舞台每 3 秒自动刷新进度…"
-      : `任务未产出图像（原因：${t.call.reason_code || t.call.state}）`;
+      : t.call.state === "acceptance_unknown"
+        ? `提交结果未确认（${t.call.reason_code || "submit_unknown"}），请前往「我的作品 → 清理」移出或到「渠道管理 → 人工对账」处理`
+        : `任务未产出图像（原因：${t.call.reason_code || t.call.state}）`;
     const loadingVisual = running
       ? `<div class="stage-spinner" aria-hidden="true"></div>`
       : "";
@@ -704,37 +825,76 @@ function renderStage() {
 
   const cid = t.call.call_id;
   if (state.stageView === "quad") {
-    singleImg.hidden = true;
+    singleWrap.hidden = true;
     quadBox.hidden = false;
+    applyQuadLayout(quadBox, outCount, parseAspectRatio(t.params?.aspect_ratio) || 1);
     const indices = [1, 2, 3, 4].slice(0, outCount);
     quadBox.innerHTML = indices
       .map((cellNum, i) => {
-        const cachedFull = mediaCache.get(mediaKey(cid, "output", cellNum, false));
-        const cachedThumb = mediaCache.get(mediaKey(cid, "output", cellNum, true));
+        const artId = candidateArtifactId(t, cellNum);
+        const cachedFull = mediaCache.get(mediaKey(cid, "output", cellNum, false, artId));
+        const cachedThumb = mediaCache.get(mediaKey(cid, "output", cellNum, true, artId));
         const src = cachedFull || cachedThumb || "";
         return `<div class="quad-cell ${i === state.selectedCellIdx ? "active" : ""}" data-cell-idx="${i}">
-          <img ${src ? `src="${esc(src)}"` : ""} data-media-call="${esc(cid)}" data-media-kind="output" data-media-idx="${cellNum}" data-media-thumb="1" alt="候选 #${cellNum}" />
+          <img ${src ? `src="${esc(src)}"` : ""} data-media-call="${esc(cid)}" ${artId ? `data-media-artifact="${esc(artId)}"` : ""} data-media-kind="output" data-media-idx="${cellNum}" data-media-thumb="1" alt="候选 #${cellNum}" />
           <span class="quad-idx num">#${cellNum}</span>
         </div>`;
       })
       .join("");
+    const firstImg = quadBox.querySelector("img");
+    if (firstImg) {
+      const calibrate = () => {
+        if (firstImg.naturalWidth > 0 && firstImg.naturalHeight > 0) {
+          applyQuadLayout(quadBox, outCount, firstImg.naturalWidth / firstImg.naturalHeight);
+        }
+      };
+      if (firstImg.complete && firstImg.naturalWidth > 0) {
+        calibrate();
+      } else {
+        firstImg.addEventListener("load", calibrate, { once: true });
+      }
+    }
     hydrateLazyImages(quadBox);
   } else {
     quadBox.hidden = true;
-    singleImg.hidden = false;
+    singleWrap.hidden = false;
+    const showNav = outCount > 1;
+    $("singlePrevBtn").hidden = !showNav;
+    $("singleNextBtn").hidden = !showNav;
+    singleDots.hidden = !showNav;
+    if (showNav) {
+      singleDots.innerHTML = Array.from({ length: outCount }, (_, i) => {
+        return `<button type="button" class="stage-single-dot num ${i === state.selectedCellIdx ? "active" : ""}" data-single-dot="${i}" title="切换到候选 #${i + 1}">#${i + 1}</button>`;
+      }).join("");
+    } else {
+      singleDots.innerHTML = "";
+    }
     const cellNum = state.selectedCellIdx + 1;
-    const cachedFull = mediaCache.get(mediaKey(cid, "output", cellNum, false));
-    const cachedThumb = mediaCache.get(mediaKey(cid, "output", cellNum, true));
+    const artId = candidateArtifactId(t, cellNum);
+    const cachedFull = mediaCache.get(mediaKey(cid, "output", cellNum, false, artId));
+    const cachedThumb = mediaCache.get(mediaKey(cid, "output", cellNum, true, artId));
     if (cachedFull) {
       singleImg.src = cachedFull;
     } else {
       if (cachedThumb) singleImg.src = cachedThumb;
-      loadMedia(cid, "output", cellNum, false).then((fullUrl) => {
+      loadMedia(cid, "output", cellNum, false, artId).then((fullUrl) => {
         const cur = activeTask();
         if (fullUrl && cur && cur.call.call_id === cid && state.selectedCellIdx + 1 === cellNum) {
           singleImg.src = fullUrl;
         }
       });
+    }
+    if (showNav) {
+      const nextNum = ((state.selectedCellIdx + 1) % outCount) + 1;
+      const prevNum = ((state.selectedCellIdx - 1 + outCount) % outCount) + 1;
+      const nextArt = candidateArtifactId(t, nextNum);
+      const prevArt = candidateArtifactId(t, prevNum);
+      if (!mediaCache.has(mediaKey(cid, "output", nextNum, false, nextArt))) {
+        loadMedia(cid, "output", nextNum, false, nextArt);
+      }
+      if (prevNum !== nextNum && !mediaCache.has(mediaKey(cid, "output", prevNum, false, prevArt))) {
+        loadMedia(cid, "output", prevNum, false, prevArt);
+      }
     }
   }
 }
@@ -765,18 +925,27 @@ function hydrateFromTask(item) {
   $("swInput").value = p.sw ?? 100;
   $("negInput").value = p.no ?? "";
   $("pInput").value = p.personalize ?? "";
+  const taskProj = item.project_id || item.call?.project_id || state.defaultProjectId || "";
+  if (taskProj && $("projectIdInput")) {
+    $("projectIdInput").value = taskProj;
+  }
 
   showSubmitFeedback("");
   const inputs = Array.isArray(item.inputs) ? item.inputs : [];
   state.studioRefs =
     state.studioMode === "edit"
-      ? inputs.slice(0, 4).map((inp) => ({
-          type: "call_input",
-          mediaCallId: item.call.call_id,
-          mediaKind: "input",
-          mediaIdx: inp.ordinal,
-          preview: mediaCache.get(mediaKey(item.call.call_id, "input", inp.ordinal, true)) || "",
-        }))
+      ? inputs.slice(0, 4).map((inp, idx) => {
+          const ord = inp.ordinal ?? idx;
+          const artId = inp.artifact_id || "";
+          return {
+            type: artId ? "artifact" : "call_input",
+            artifactId: artId,
+            mediaCallId: item.call.call_id,
+            mediaKind: "input",
+            mediaIdx: ord,
+            preview: mediaCache.get(mediaKey(item.call.call_id, "input", ord, true, artId)) || "",
+          };
+        })
       : [];
 
   syncRailUI();
@@ -838,13 +1007,25 @@ async function stageLocalFiles(fileList) {
   }
   notice("正在压缩并上传参考图…");
   try {
+    const projectId = ($("projectIdInput")?.value || state.defaultProjectId || "").trim();
     for (const file of files.slice(0, slotsLeft)) {
       const dataUrl = await fileToCompressedDataURL(file);
-      const res = await api("calls/inputs", "POST", { data_url: dataUrl });
+      const res = await api("calls/inputs", "POST", {
+        data_url: dataUrl,
+        filename: file.name || "reference.jpg",
+        ...(projectId ? { project_id: projectId } : {}),
+      });
+      if (res?.project_id) {
+        state.defaultProjectId = res.project_id;
+        if ($("projectIdInput") && !$("projectIdInput").value.trim()) {
+          $("projectIdInput").value = res.project_id;
+        }
+      }
       if (state.studioRefs.length < 4) {
         state.studioRefs.push({
           type: "staged",
           inputId: res.input_id,
+          artifactId: res.artifact_id || "",
           preview: dataUrl,
         });
       }
@@ -857,6 +1038,9 @@ async function stageLocalFiles(fileList) {
 }
 
 async function resolveInputRefForSubmit(ref) {
+  if (ref.artifactId) {
+    return { artifact_id: ref.artifactId };
+  }
   if (ref.type === "staged" && ref.inputId) {
     return { input_id: ref.inputId };
   }
@@ -864,13 +1048,24 @@ async function resolveInputRefForSubmit(ref) {
     return { source_call_id: ref.sourceCallId, output_idx: ref.outputIdx || 1 };
   }
   if (ref.type === "call_input" && ref.mediaCallId) {
-    const dataUrl = await loadMedia(ref.mediaCallId, "input", ref.mediaIdx || 0, false);
+    const dataUrl = await loadMedia(
+      ref.mediaCallId,
+      "input",
+      ref.mediaIdx || 0,
+      false,
+      ref.artifactId || "",
+    );
     if (!dataUrl) throw new Error("历史垫图无法读取，请重新上传参考图");
-    const staged = await api("calls/inputs", "POST", { data_url: dataUrl });
+    const projectId = ($("projectIdInput")?.value || state.defaultProjectId || "").trim();
+    const staged = await api("calls/inputs", "POST", {
+      data_url: dataUrl,
+      ...(projectId ? { project_id: projectId } : {}),
+    });
     ref.type = "staged";
     ref.inputId = staged.input_id;
+    ref.artifactId = staged.artifact_id || "";
     ref.preview = dataUrl;
-    return { input_id: staged.input_id };
+    return staged.artifact_id ? { artifact_id: staged.artifact_id } : { input_id: staged.input_id };
   }
   throw new Error("无效的参考图项");
 }
@@ -932,8 +1127,10 @@ async function submitStudioTask() {
     if (no) params.no = no;
     if (personalize) params.personalize = personalize;
 
+    const projectId = ($("projectIdInput")?.value || state.defaultProjectId || "").trim();
     const res = await api("calls/submit", "POST", {
       operation_id: crypto.randomUUID(),
+      ...(projectId ? { project_id: projectId } : {}),
       account_id: $("accountSelect").value || "",
       model_id: state.selectedModel,
       mode: state.studioMode,
@@ -941,6 +1138,12 @@ async function submitStudioTask() {
       params,
       inputs,
     });
+    if (res?.project_id) {
+      state.defaultProjectId = res.project_id;
+      if ($("projectIdInput") && !$("projectIdInput").value.trim()) {
+        $("projectIdInput").value = res.project_id;
+      }
+    }
     if (res?.call?.call_id) {
       state.activeTaskId = res.call.call_id;
       state.selectedCellIdx = 0;
@@ -962,10 +1165,11 @@ async function downloadSelectedCandidate() {
   const t = activeTask();
   if (!t || t.call.state !== "succeeded" || !(t.call.outputs?.length > 0)) return;
   const idx = state.selectedCellIdx + 1;
+  const artId = candidateArtifactId(t, idx);
   const btn = $("downloadCellBtn");
   btn.disabled = true;
   try {
-    const fullUrl = await loadMedia(t.call.call_id, "output", idx, false);
+    const fullUrl = await loadMedia(t.call.call_id, "output", idx, false, artId);
     if (!fullUrl) throw new Error("原图读取失败");
     const ext = fullUrl.startsWith("data:image/png") ? "png" : "jpg";
     const a = document.createElement("a");
@@ -1664,6 +1868,7 @@ async function refreshCallsOnly() {
   const res = await fetchRecords("calls", { limit: 100, exclude_hidden: true });
   state.calls = Array.isArray(res.items) ? res.items : [];
   state.stateCounts = res.state_counts || {};
+  syncDefaultProjectId(res);
   const firstStudio = state.calls.find(isStudioStripItem);
   if (!state.activeTaskId && firstStudio) {
     hydrateFromTask(firstStudio);
@@ -1716,6 +1921,7 @@ async function render() {
     state.proxies = proxiesDoc;
     state.calls = Array.isArray(callsDoc.items) ? callsDoc.items : [];
     state.stateCounts = callsDoc.state_counts || {};
+    syncDefaultProjectId(callsDoc);
 
     populateAccountSelects();
 
@@ -1810,15 +2016,17 @@ document.addEventListener("click", (e) => {
       const cur = activeTask();
       if (cur && cur.call.state === "succeeded" && (cur.call.outputs?.length || 0) > 0) {
         const idx = state.selectedCellIdx + 1;
+        const artId = candidateArtifactId(cur, idx);
         state.studioRefs = [
           {
             type: "work",
+            artifactId: artId,
             sourceCallId: cur.call.call_id,
             outputIdx: idx,
             mediaCallId: cur.call.call_id,
             mediaKind: "output",
             mediaIdx: idx,
-            preview: mediaCache.get(mediaKey(cur.call.call_id, "output", idx, true)) || "",
+            preview: mediaCache.get(mediaKey(cur.call.call_id, "output", idx, true, artId)) || "",
           },
         ];
       }
@@ -1884,14 +2092,17 @@ document.addEventListener("click", (e) => {
       return;
     }
     const cid = pickWork.dataset.pickCall;
+    const found = state.calls.find((x) => x.call.call_id === cid);
+    const artId = pickWork.dataset.pickArtifact || candidateArtifactId(found, 1);
     state.studioRefs.push({
       type: "work",
+      artifactId: artId,
       sourceCallId: cid,
       outputIdx: 1,
       mediaCallId: cid,
       mediaKind: "output",
       mediaIdx: 1,
-      preview: mediaCache.get(mediaKey(cid, "output", 1, true)) || "",
+      preview: mediaCache.get(mediaKey(cid, "output", 1, true, artId)) || "",
     });
     syncRailUI();
     return;
@@ -1939,16 +2150,18 @@ document.addEventListener("click", (e) => {
     const cur = activeTask();
     if (!cur || cur.call.state !== "succeeded") return;
     const idx = state.selectedCellIdx + 1;
+    const artId = candidateArtifactId(cur, idx);
     state.studioMode = "edit";
     state.studioRefs = [
       {
         type: "work",
+        artifactId: artId,
         sourceCallId: cur.call.call_id,
         outputIdx: idx,
         mediaCallId: cur.call.call_id,
         mediaKind: "output",
         mediaIdx: idx,
-        preview: mediaCache.get(mediaKey(cur.call.call_id, "output", idx, true)) || "",
+        preview: mediaCache.get(mediaKey(cur.call.call_id, "output", idx, true, artId)) || "",
       },
     ];
     syncRailUI();
@@ -1960,10 +2173,26 @@ document.addEventListener("click", (e) => {
     return;
   }
 
+  if (e.target.closest("#singlePrevBtn") || e.target.closest("#lightboxPrevBtn")) {
+    stepSelectedCell(-1);
+    return;
+  }
+
+  if (e.target.closest("#singleNextBtn") || e.target.closest("#lightboxNextBtn")) {
+    stepSelectedCell(1);
+    return;
+  }
+
+  const singleDot = e.target.closest("[data-single-dot]");
+  if (singleDot) {
+    selectCell(Number(singleDot.dataset.singleDot));
+    return;
+  }
+
   if (e.target.closest("#singleStageImg")) {
     const src = $("singleStageImg").getAttribute("src");
     if (src) {
-      $("lightbox-img").src = src;
+      syncLightboxImage();
       $("lightbox-dialog").showModal();
     }
     return;
@@ -1978,7 +2207,7 @@ document.addEventListener("click", (e) => {
     return;
   }
   if (e.target.closest("#worksCleanBtn")) {
-    openCleanupDialog();
+    runCleanupDirect();
     return;
   }
   if (e.target.closest("#worksRefreshBtn")) {
@@ -1991,17 +2220,19 @@ document.addEventListener("click", (e) => {
     e.stopPropagation();
     const found = state.calls.find((x) => x.call.call_id === editCard.dataset.editCall);
     if (found) {
+      const artId = candidateArtifactId(found, 1);
       hydrateFromTask(found);
       state.studioMode = "edit";
       state.studioRefs = [
         {
           type: "work",
+          artifactId: artId,
           sourceCallId: found.call.call_id,
           outputIdx: 1,
           mediaCallId: found.call.call_id,
           mediaKind: "output",
           mediaIdx: 1,
-          preview: mediaCache.get(mediaKey(found.call.call_id, "output", 1, true)) || "",
+          preview: mediaCache.get(mediaKey(found.call.call_id, "output", 1, true, artId)) || "",
         },
       ];
       syncRailUI();
@@ -2027,6 +2258,31 @@ document.addEventListener("dblclick", (e) => {
     state.selectedCellIdx = Number(cell.dataset.cellIdx);
     state.stageView = "single";
     renderStage();
+  }
+});
+
+document.addEventListener("keydown", (e) => {
+  const tag = e.target?.tagName;
+  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || e.target?.isContentEditable) {
+    return;
+  }
+  const lbOpen = Boolean($("lightbox-dialog")?.open);
+  const inSingle = state.page === "studio" && state.stageView === "single";
+  if (!lbOpen && !inSingle) return;
+  if (e.key === "ArrowLeft") {
+    e.preventDefault();
+    stepSelectedCell(-1);
+  } else if (e.key === "ArrowRight") {
+    e.preventDefault();
+    stepSelectedCell(1);
+  } else if (e.key >= "1" && e.key <= "4") {
+    const t = activeTask();
+    const outCount = t?.call?.state === "succeeded" ? t.call.outputs?.length || 0 : 0;
+    const idx = Number(e.key) - 1;
+    if (idx < outCount) {
+      e.preventDefault();
+      selectCell(idx);
+    }
   }
 });
 
@@ -2118,98 +2374,52 @@ $("reconcile-form").onsubmit = async (event) => {
   }
 };
 
-const cleanupDialog = $("cleanup-dialog");
-const cleanupInputs = cleanupDialog
-  ? Array.from(cleanupDialog.querySelectorAll('input[type="checkbox"]'))
-  : [];
-
-function selectedCleanupItems() {
-  return cleanupSnapshot.filter((t) =>
-    cleanupInputs.some((c) => c.checked && c.value === t.kind),
-  );
-}
-
-function updateCleanupDialogState() {
-  const n = selectedCleanupItems().length;
-  const applyBtn = $("cleanApplyBtn");
-  if (!applyBtn) return;
-  applyBtn.disabled = n === 0 || cleanupBusy;
-  applyBtn.textContent = cleanupBusy ? "正在核对…" : `确认清理（${n}）`;
-}
-
-function openCleanupDialog() {
-  if (!cleanupDialog || !cleanupCandidates.length || cleanupBusy) return;
-  cleanupSnapshot = cleanupCandidates.slice(0, 200).map((item) => ({
+async function runCleanupDirect() {
+  if (!cleanupCandidates.length || cleanupBusy) return;
+  const items = cleanupCandidates.slice(0, 200).map((item) => ({
     call_id: item.call.call_id,
     kind: itemCleanupKind(item),
   }));
-  const reviewN = cleanupSnapshot.filter((t) => t.kind === "review").length;
-  const failedN = cleanupSnapshot.filter((t) => t.kind === "failed").length;
-  $("cleanReviewCount").textContent = `${reviewN} 项`;
-  $("cleanFailedCount").textContent = `${failedN} 项`;
-  cleanupInputs.forEach((c) => {
-    const n = c.value === "failed" ? failedN : reviewN;
-    c.disabled = n === 0;
-    if (c.value === "failed") {
-      c.checked = failedN > 0;
-    } else {
-      c.checked = failedN === 0 && reviewN > 0;
-    }
-  });
-  updateCleanupDialogState();
-  cleanupDialog.showModal();
-}
-
-if (cleanupDialog) {
-  cleanupDialog.addEventListener("change", updateCleanupDialogState);
-  cleanupDialog.addEventListener("cancel", (e) => {
-    if (cleanupBusy) e.preventDefault();
-  });
-}
-if ($("cleanCancelBtn")) {
-  $("cleanCancelBtn").onclick = () => {
-    if (!cleanupBusy) cleanupDialog?.close();
-  };
-}
-if ($("cleanApplyBtn")) {
-  $("cleanApplyBtn").onclick = async () => {
-    const items = selectedCleanupItems();
-    if (!items.length || cleanupBusy) return;
-    cleanupBusy = true;
-    $("cleanCancelBtn").disabled = true;
-    cleanupInputs.forEach((c) => {
-      c.disabled = true;
-    });
-    updateCleanupDialogState();
-    let message = "清理结果未确认，请刷新后核对。";
-    try {
-      const res = await api("calls/cleanup", "POST", { items });
-      if (res && Number.isInteger(res.removed)) {
-        const recovered = res.recovered ?? 0;
-        const removed = res.removed ?? 0;
-        const kept = res.kept ?? 0;
-        message = `已找回 ${recovered} 张图片，移出 ${removed} 条记录，保留 ${kept} 条记录。`;
-        if (
-          state.activeTaskId &&
-          items.some((it) => it.call_id === state.activeTaskId)
-        ) {
-          state.activeTaskId = "";
-        }
-        try {
-          await refreshCallsOnly();
-        } catch {
-          message += " 列表更新失败，请刷新。";
-        }
+  if (!items.length) return;
+  cleanupBusy = true;
+  const cleanBtn = $("worksCleanBtn");
+  if (cleanBtn) {
+    cleanBtn.disabled = true;
+    cleanBtn.textContent = "清理中…";
+  }
+  let message = "清理失败，请刷新后重试。";
+  try {
+    const res = await api("calls/cleanup", "POST", { items });
+    if (res && Number.isInteger(res.removed)) {
+      const recovered = res.recovered ?? 0;
+      const removed = res.removed ?? 0;
+      const kept = res.kept ?? 0;
+      const parts = [`已清理 ${removed} 条记录`];
+      if (recovered > 0) parts.push(`找回 ${recovered} 张图片`);
+      if (kept > 0) parts.push(`保留 ${kept} 条`);
+      message = `${parts.join("，")}。`;
+      if (
+        state.activeTaskId &&
+        items.some((it) => it.call_id === state.activeTaskId)
+      ) {
+        state.activeTaskId = "";
       }
-    } catch (e) {
-      message = e?.message || message;
-    } finally {
-      cleanupBusy = false;
-      $("cleanCancelBtn").disabled = false;
-      cleanupDialog.close();
-      notice(message);
+      try {
+        await refreshCallsOnly();
+      } catch {
+        message += " 列表更新失败，请刷新。";
+      }
     }
-  };
+  } catch (e) {
+    message = e?.message || message;
+  } finally {
+    cleanupBusy = false;
+    if (cleanBtn) {
+      cleanBtn.disabled = cleanupCandidates.length === 0;
+      cleanBtn.textContent = "清理";
+    }
+    notice(message);
+  }
 }
 
 $("close-lightbox").onclick = () => $("lightbox-dialog").close();

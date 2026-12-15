@@ -29,6 +29,9 @@ type API struct {
 	Worker                func(string) (server.Worker, error)
 	Focus                 *desktop.Focuser
 	SlotState             func(string) string
+	ImageMCPURL           string
+	ImageMCPToken         string
+	ImageMCPClient        *http.Client
 }
 type mutation struct {
 	Operation string          `json:"operation_id"`

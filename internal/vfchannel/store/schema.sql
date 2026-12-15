@@ -83,7 +83,7 @@ CREATE TABLE IF NOT EXISTS call_outputs (
 CREATE TABLE IF NOT EXISTS prompt_vault (
   call_id    TEXT PRIMARY KEY REFERENCES calls(call_id),
   prompt     TEXT NOT NULL,                              -- 只供提交与对账使用
-  expires_at TEXT                                        -- 非终态为 NULL；进入终态的同一事务写 finished_at + 24h
+  expires_at TEXT                                        -- 历史兼容列（永久保留提示词，不再写入 24h 过期时间）
 );
 
 CREATE TABLE IF NOT EXISTS operations (

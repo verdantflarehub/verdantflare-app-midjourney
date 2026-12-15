@@ -446,9 +446,27 @@ func TestDashboardVersionMatchesRootAndThreePageWorkbenchAssets(t *testing.T) {
 
 	_, h, _ := workbenchFixture(t)
 	html := invoke(h, "GET", "/index.html", "").Body.String()
-	for _, token := range []string{"我的作品", "创建与编辑", "渠道管理", "4 宫格候选", "单张大图", "清理任务", "worksCleanBtn", "cleanup-dialog"} {
+	for _, token := range []string{
+		"我的作品", "创建与编辑", "渠道管理", "4 宫格候选", "单张大图",
+		"worksCleanBtn",
+		"singleStageWrap", "singlePrevBtn", "singleNextBtn", "singleStageDots",
+		"lightboxPrevBtn", "lightboxNextBtn", "projectIdInput", "所属项目",
+	} {
 		if !strings.Contains(html, token) {
 			t.Fatalf("index.html missing %q", token)
+		}
+	}
+	js := invoke(h, "GET", "/dashboard.js", "").Body.String()
+	if strings.Contains(js, "style=") {
+		t.Fatal("dashboard.js must not contain inline style attributes under CSP")
+	}
+	if !strings.Contains(js, "Math.min(Math.max(480, (window.innerHeight || 1080) - 76), rawH)") {
+		t.Fatal("dashboard.js must preserve the zero-outer-scrollbar syncHeight formula")
+	}
+	css := invoke(h, "GET", "/dashboard.css", "").Body.String()
+	for _, token := range []string{"--quad-ar", "stage-single-wrap", "stage-nav-btn", "stage-single-dots"} {
+		if !strings.Contains(css, token) {
+			t.Fatalf("dashboard.css missing %q", token)
 		}
 	}
 	if strings.Contains(html, "style=") {
@@ -538,7 +556,8 @@ VALUES('call_legacy_01','org','k_legacy','h1','t1','p1','u1','default','mj.v9.ge
 	// (a) failedNoOutID: failed without outputs -> should be hidden (removed: 1)
 	// (b) succeededOutID: succeeded with 4 persisted outputs -> must NEVER be hidden
 	// (c) failedWithOutID: marked failed in DB despite having persisted call_outputs -> must NEVER be hidden (recovered: 1)
-	// (d) unknownID: acceptance_unknown without outputs -> must be safely retained (kept: 1)
+	// (d) unknownID: acceptance_unknown without outputs (with account submission_unknown pause) -> cleaned (removed: 1) and unblocks account pause
+	// (e) activeRunningID: freshly running call without outputs -> must be safely retained (kept: 1)
 	submitCall := func(opID string) string {
 		t.Helper()
 		payload := `{"operation_id":"` + opID + `","model_id":"midjourney-v9","mode":"generate","prompt":"清理任务契约测试 ` + opID + `","params":{"speed":"fast"}}`
@@ -593,8 +612,15 @@ VALUES('call_legacy_01','org','k_legacy','h1','t1','p1','u1','default','mj.v9.ge
 		t.Fatal(err)
 	}
 
+	activeRunningID := submitCall("op_clean_running_1")
+	if _, err := a.Store.DB.Exec("UPDATE calls SET state='running',provider_job_id='job_active_1' WHERE call_id=?", activeRunningID); err != nil {
+		t.Fatal(err)
+	}
 	unknownID := submitCall("op_clean_unknown_1")
 	if _, err := a.Store.DB.Exec("UPDATE calls SET state='acceptance_unknown',reason_code='submit_unknown' WHERE call_id=?", unknownID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.Store.DB.Exec(`UPDATE accounts SET pause_json='{"blocks":{"submission_unknown":{"since":"2026-12-15T06:00:00Z","call_id":"`+unknownID+`"}}}' WHERE id='default'`); err != nil {
 		t.Fatal(err)
 	}
 
@@ -646,12 +672,12 @@ VALUES('call_legacy_01','org','k_legacy','h1','t1','p1','u1','default','mj.v9.ge
 		t.Fatalf("unexpected cleanup response for failed call: %+v", cleanCounts)
 	}
 
-	// 4. Execute POST /v1/calls/cleanup on calls with outputs and acceptance_unknown.
+	// 4. Execute POST /v1/calls/cleanup on calls with outputs and freshly running call.
 	cleanProtectedBody, _ := json.Marshal(map[string]any{
 		"items": []map[string]string{
 			{"call_id": succeededOutID, "kind": "failed"},
 			{"call_id": failedWithOutID, "kind": "failed"},
-			{"call_id": unknownID, "kind": "review"},
+			{"call_id": activeRunningID, "kind": "review"},
 		},
 	})
 	cleanProtectedRes := invoke(h, "POST", "/v1/calls/cleanup", string(cleanProtectedBody))
@@ -665,7 +691,7 @@ VALUES('call_legacy_01','org','k_legacy','h1','t1','p1','u1','default','mj.v9.ge
 		t.Fatalf("expected {recovered:1, removed:0, kept:2}, got %+v", cleanCounts)
 	}
 
-	// Also verify acceptance_unknown alone returns kept: 1.
+	// Verify acceptance_unknown without outputs is closed, hidden from works, and clears submission_unknown pause.
 	cleanUnknownRes := invoke(h, "POST", "/v1/calls/cleanup", `{"items":[{"call_id":"`+unknownID+`","kind":"review"}]}`)
 	if cleanUnknownRes.Code != 200 {
 		t.Fatalf("cleanup unknown call returned %d %s", cleanUnknownRes.Code, cleanUnknownRes.Body.String())
@@ -673,12 +699,19 @@ VALUES('call_legacy_01','org','k_legacy','h1','t1','p1','u1','default','mj.v9.ge
 	if err := json.Unmarshal(cleanUnknownRes.Body.Bytes(), &cleanCounts); err != nil {
 		t.Fatal(err)
 	}
-	if cleanCounts.Kept != 1 || cleanCounts.Removed != 0 || cleanCounts.Recovered != 0 {
-		t.Fatalf("expected acceptance_unknown to be kept:1, got %+v", cleanCounts)
+	if cleanCounts.Removed != 1 || cleanCounts.Kept != 0 || cleanCounts.Recovered != 0 {
+		t.Fatalf("expected acceptance_unknown cleanup to return removed:1, got %+v", cleanCounts)
+	}
+	var pauseJSON string
+	if err := a.Store.DB.QueryRow("SELECT pause_json FROM accounts WHERE id='default'").Scan(&pauseJSON); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(pauseJSON, "submission_unknown") {
+		t.Fatalf("expected submission_unknown pause to be cleared after cleaning last acceptance_unknown call, got %s", pauseJSON)
 	}
 
-	// 5. POST /v1/calls/search with {"exclude_hidden": true} omits failedNoOutID and has state_counts["failed"] == 0,
-	// while keeping succeededOutID, failedWithOutID (recovered to succeeded), and unknownID visible.
+	// 5. POST /v1/calls/search with {"exclude_hidden": true} omits failedNoOutID and cleaned unknownID,
+	// while keeping succeededOutID, failedWithOutID (recovered to succeeded), and activeRunningID visible.
 	worksSearch := invoke(h, "POST", "/v1/calls/search", `{"exclude_hidden":true,"limit":20}`)
 	if worksSearch.Code != 200 {
 		t.Fatalf("works search failed: %d %s", worksSearch.Code, worksSearch.Body.String())
@@ -693,8 +726,8 @@ VALUES('call_legacy_01','org','k_legacy','h1','t1','p1','u1','default','mj.v9.ge
 	if err := json.Unmarshal(worksSearch.Body.Bytes(), &worksDoc); err != nil {
 		t.Fatal(err)
 	}
-	if worksDoc.StateCounts["failed"] != 0 {
-		t.Fatalf("expected exclude_hidden state_counts[failed]==0, got %+v", worksDoc.StateCounts)
+	if worksDoc.StateCounts["failed"] != 0 || worksDoc.StateCounts["acceptance_unknown"] != 0 {
+		t.Fatalf("expected exclude_hidden state_counts[failed]==0 and [acceptance_unknown]==0, got %+v", worksDoc.StateCounts)
 	}
 	visibleSet := map[string]bool{}
 	for _, it := range worksDoc.Items {
@@ -703,14 +736,14 @@ VALUES('call_legacy_01','org','k_legacy','h1','t1','p1','u1','default','mj.v9.ge
 		}
 		visibleSet[it.Call.ID] = true
 	}
-	if visibleSet[failedNoOutID] {
-		t.Fatalf("exclude_hidden should not return hidden failed call %s", failedNoOutID)
+	if visibleSet[failedNoOutID] || visibleSet[unknownID] {
+		t.Fatalf("exclude_hidden should not return cleaned calls %s / %s", failedNoOutID, unknownID)
 	}
-	if !visibleSet[succeededOutID] || !visibleSet[failedWithOutID] || !visibleSet[unknownID] {
+	if !visibleSet[succeededOutID] || !visibleSet[failedWithOutID] || !visibleSet[activeRunningID] {
 		t.Fatalf("protected calls must remain visible in works view: %+v", visibleSet)
 	}
 
-	// 6. POST /v1/calls/search without exclude_hidden (Page 3 management reconciliation ledger) still returns ALL 4 calls!
+	// 6. POST /v1/calls/search without exclude_hidden (Page 3 management reconciliation ledger) still returns ALL 5 calls!
 	adminSearch := invoke(h, "POST", "/v1/calls/search", `{"limit":20}`)
 	if adminSearch.Code != 200 {
 		t.Fatalf("admin search failed: %d %s", adminSearch.Code, adminSearch.Body.String())
@@ -726,10 +759,11 @@ VALUES('call_legacy_01','org','k_legacy','h1','t1','p1','u1','default','mj.v9.ge
 	if err := json.Unmarshal(adminSearch.Body.Bytes(), &adminDoc); err != nil {
 		t.Fatal(err)
 	}
-	if len(adminDoc.Items) != 4 || adminDoc.StateCounts["failed"] != 1 {
-		t.Fatalf("expected all 4 calls and failed=1 in management ledger, got len=%d counts=%+v", len(adminDoc.Items), adminDoc.StateCounts)
+	if len(adminDoc.Items) != 5 || adminDoc.StateCounts["failed"] != 2 {
+		t.Fatalf("expected all 5 calls and failed=2 in management ledger, got len=%d counts=%+v", len(adminDoc.Items), adminDoc.StateCounts)
 	}
 	foundHiddenInAdmin := false
+	foundUnknownInAdmin := false
 	for _, it := range adminDoc.Items {
 		if it.Call.ID == failedNoOutID {
 			foundHiddenInAdmin = true
@@ -737,8 +771,14 @@ VALUES('call_legacy_01','org','k_legacy','h1','t1','p1','u1','default','mj.v9.ge
 				t.Fatalf("expected hidden call to report gallery_hidden=true and cleanup_kind='', got hidden=%v kind=%q", it.GalleryHidden, it.CleanupKind)
 			}
 		}
+		if it.Call.ID == unknownID {
+			foundUnknownInAdmin = true
+			if !it.GalleryHidden || it.Call.State != "failed" || it.Call.Reason != "confirmed_not_accepted" {
+				t.Fatalf("expected cleaned unknown call to be failed/confirmed_not_accepted and hidden, got hidden=%v state=%q reason=%q", it.GalleryHidden, it.Call.State, it.Call.Reason)
+			}
+		}
 	}
-	if !foundHiddenInAdmin {
-		t.Fatalf("management ledger missing hidden call %s", failedNoOutID)
+	if !foundHiddenInAdmin || !foundUnknownInAdmin {
+		t.Fatalf("management ledger missing cleaned calls: failed=%v unknown=%v", foundHiddenInAdmin, foundUnknownInAdmin)
 	}
 }

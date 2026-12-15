@@ -214,6 +214,15 @@
                     <input id="pInput" class="mini-input num" type="text" placeholder="可选个性化码" />
                   </div>
                 </div>
+                <div>
+                  <div class="mini-label">所属项目</div>
+                  <input
+                    id="projectIdInput"
+                    class="mini-input num"
+                    type="text"
+                    placeholder="自动关联当前项目 ID"
+                  />
+                </div>
               </div>
             </div>
           </div>
@@ -252,7 +261,28 @@
               <div class="stage-empty-sub">在左侧配置模型与提示词后点击生成，或从底部胶片条 / 我的作品载入历史成片</div>
             </div>
             <div class="candidate-quad" id="quadBox" hidden></div>
-            <img id="singleStageImg" class="stage-single-img" hidden alt="选中候选大图" />
+            <div class="stage-single-wrap" id="singleStageWrap" hidden>
+              <button
+                type="button"
+                class="stage-nav-btn prev"
+                id="singlePrevBtn"
+                aria-label="上一张候选"
+                title="上一张 (←)"
+              >
+                ‹
+              </button>
+              <img id="singleStageImg" class="stage-single-img" alt="选中候选大图" />
+              <button
+                type="button"
+                class="stage-nav-btn next"
+                id="singleNextBtn"
+                aria-label="下一张候选"
+                title="下一张 (→)"
+              >
+                ›
+              </button>
+              <div class="stage-single-dots" id="singleStageDots" aria-label="候选图切换"></div>
+            </div>
           </div>
 
           <div class="session-strip-bar">
@@ -327,35 +357,33 @@
       </form>
     </dialog>
 
-    <dialog id="cleanup-dialog" aria-labelledby="cleanDialogTitle">
-      <div class="dialog-form cleanup-dialog-body">
-        <h3 id="cleanDialogTitle">清理任务</h3>
-        <p class="cleanup-desc">仅处理当前筛选范围内的记录。保留图片和执行历史，不会中断生成。</p>
-        <label class="cleanup-option">
-          <input type="checkbox" value="review" />
-          <span>
-            <b>待核对任务 · <span id="cleanReviewCount" class="num">0 项</span></b>
-            <small>找回已生成的图片。确认已结束且无结果的记录将移出作品列表，暂时无法确认的会保留。</small>
-          </span>
-        </label>
-        <label class="cleanup-option">
-          <input type="checkbox" value="failed" />
-          <span>
-            <b>已失败任务 · <span id="cleanFailedCount" class="num">0 项</span></b>
-            <small>将仍处于失败状态且没有图片的记录移出作品列表。</small>
-          </span>
-        </label>
-        <div class="bar-group dialog-actions">
-          <button type="button" class="btn" id="cleanCancelBtn">取消</button>
-          <button type="button" class="btn primary" id="cleanApplyBtn">确认清理（0）</button>
-        </div>
-      </div>
-    </dialog>
-
     <dialog id="lightbox-dialog" class="lightbox-dialog">
       <div class="lightbox-body">
-        <img id="lightbox-img" class="lightbox-img" alt="高清预览" />
-        <button type="button" class="btn lightbox-close" id="close-lightbox">关闭预览</button>
+        <div class="lightbox-stage">
+          <button
+            type="button"
+            class="stage-nav-btn prev"
+            id="lightboxPrevBtn"
+            aria-label="上一张候选"
+            title="上一张 (←)"
+          >
+            ‹
+          </button>
+          <img id="lightbox-img" class="lightbox-img" alt="高清预览" />
+          <button
+            type="button"
+            class="stage-nav-btn next"
+            id="lightboxNextBtn"
+            aria-label="下一张候选"
+            title="下一张 (→)"
+          >
+            ›
+          </button>
+        </div>
+        <div class="lightbox-footer">
+          <span class="num muted-caption lightbox-counter" id="lightboxCounter"></span>
+          <button type="button" class="btn lightbox-close" id="close-lightbox">关闭预览</button>
+        </div>
       </div>
     </dialog>
   </body>

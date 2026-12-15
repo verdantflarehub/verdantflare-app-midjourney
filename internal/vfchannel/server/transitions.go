@@ -134,10 +134,7 @@ func (s *Service) SubmissionResult(ctx context.Context, id, job string, status i
 		if e = store.SavePause(t, a); e != nil {
 			return e
 		}
-		if state == "failed" {
-			_, e = t.Exec("UPDATE prompt_vault SET expires_at=? WHERE call_id=?", time.Now().UTC().Add(24*time.Hour).Format(time.RFC3339Nano), id)
-		}
-		return e
+		return nil
 	})
 }
 
@@ -186,11 +183,6 @@ func (s *Service) Reconcile(ctx context.Context, id, operation, hash, action, jo
 		r, e := t.Exec("UPDATE calls SET state=?,reason_code=?,accepted=?,provider_job_id=?,finished_at=?,revision=revision+1 WHERE call_id=? AND revision=?", state, reason, accepted, job, finished, id, revision)
 		if e = store.CheckCAS(r, e); e != nil {
 			return nil, e
-		}
-		if state == "failed" {
-			if _, e = t.Exec("UPDATE prompt_vault SET expires_at=? WHERE call_id=?", time.Now().UTC().Add(24*time.Hour).Format(time.RFC3339Nano), id); e != nil {
-				return nil, e
-			}
 		}
 		if e = store.Audit(t, c.Account, "system", "reconcile", map[string]string{"call_id": id, "action": action}); e != nil {
 			return nil, e

@@ -80,6 +80,7 @@ func (a *API) searchRoutes(mux *http.ServeMux) {
 			Account       string `json:"account_id"`
 			Model         string `json:"model_id"`
 			State         string `json:"state"`
+			Query         string `json:"query"`
 			Limit         int    `json:"limit"`
 			Offset        int    `json:"offset"`
 			ExcludeHidden bool   `json:"exclude_hidden"`
@@ -87,9 +88,6 @@ func (a *API) searchRoutes(mux *http.ServeMux) {
 		if decode(w, r, 4096, &req) != nil || req.Limit < 0 || req.Limit > 200 || req.Offset < 0 {
 			server.WriteError(w, &store.Conflict{Code: "INVALID_FIELD"}, true)
 			return
-		}
-		if req.Limit == 0 {
-			req.Limit = 50
 		}
 		accountFilter := strings.TrimSpace(req.Account)
 		if accountFilter == "all" {
@@ -100,6 +98,19 @@ func (a *API) searchRoutes(mux *http.ServeMux) {
 			modelFilter = ""
 		}
 		stateFilter := strings.TrimSpace(req.State)
+		if req.ExcludeHidden && a.imageMCPEnabled() {
+			switch stateFilter {
+			case "", "all", "active", "review", "queued", "submitting", "running", "succeeded", "failed", "acceptance_unknown", "cancelled":
+			default:
+				server.WriteError(w, &store.Conflict{Code: "INVALID_FIELD"}, true)
+				return
+			}
+			a.handleImageMCPCallsSearch(w, r, accountFilter, modelFilter, stateFilter, req.Query, req.Limit, req.Offset)
+			return
+		}
+		if req.Limit == 0 {
+			req.Limit = 50
+		}
 		stateClause := "1=1"
 		var stateArgs []any
 		switch stateFilter {

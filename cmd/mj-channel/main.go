@@ -94,7 +94,18 @@ func run() error {
 			}
 		},
 	}
-	admin := &management.API{Store: db, MaxSlots: max, MaxAccounts: 16, Proxy: proxy.Policy{Default: os.Getenv("MIDJOURNEY_DEFAULT_PROXY"), Hosts: strings.Split(os.Getenv("MIDJOURNEY_ALLOWED_PROXY_HOSTS"), ","), MinPort: 1080, MaxPort: 1099}}
+	imageMCPURL := strings.TrimSpace(os.Getenv("IMAGE_MCP_URL"))
+	if imageMCPURL == "" {
+		imageMCPURL = management.DefaultImageMCPURL
+	}
+	admin := &management.API{
+		Store:         db,
+		MaxSlots:      max,
+		MaxAccounts:   16,
+		Proxy:         proxy.Policy{Default: os.Getenv("MIDJOURNEY_DEFAULT_PROXY"), Hosts: strings.Split(os.Getenv("MIDJOURNEY_ALLOWED_PROXY_HOSTS"), ","), MinPort: 1080, MaxPort: 1099},
+		ImageMCPURL:   imageMCPURL,
+		ImageMCPToken: strings.TrimSpace(os.Getenv("IMAGE_MCP_BEARER_TOKEN")),
+	}
 	if path := os.Getenv("MIDJOURNEY_CHANNEL_FILE"); path != "" {
 		cat, err := catalog.Load(path, os.Getenv("MIDJOURNEY_FIRST_VALIDATION_JSON"))
 		if err != nil {

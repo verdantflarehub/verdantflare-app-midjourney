@@ -383,6 +383,7 @@ html[data-theme="light"] .page-tab:not(.active) .tab-badge {
   width: 100%;
   height: 100%;
   object-fit: cover;
+  object-position: center 20%;
   display: block;
 }
 
@@ -1112,6 +1113,7 @@ html[data-wujie="1"] .studio-workbench {
 }
 
 .stage-canvas-box {
+  position: relative;
   flex: 1;
   min-height: 0;
   border-radius: 12px;
@@ -1122,6 +1124,7 @@ html[data-wujie="1"] .studio-workbench {
   align-items: center;
   justify-content: center;
   padding: 12px;
+  container-type: size;
 }
 
 .stage-empty {
@@ -1195,16 +1198,23 @@ html[data-wujie="1"] .studio-workbench {
 }
 
 .candidate-quad {
-  width: 100%;
-  height: 100%;
+  --quad-cols: 2;
+  --quad-rows: 2;
+  --quad-ar: 1.7778;
+  width: min(calc(100cqw - 24px), calc((100cqh - 24px) * var(--quad-ar)));
+  height: min(calc(100cqh - 24px), calc((100cqw - 24px) / var(--quad-ar)));
+  max-width: 100%;
+  max-height: 100%;
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  grid-template-rows: 1fr 1fr;
+  grid-template-columns: repeat(var(--quad-cols), minmax(0, 1fr));
+  grid-template-rows: repeat(var(--quad-rows), minmax(0, 1fr));
   gap: 10px;
 }
 
 .quad-cell {
   position: relative;
+  min-width: 0;
+  min-height: 0;
   border-radius: 9px;
   overflow: hidden;
   border: 2px solid transparent;
@@ -1221,7 +1231,7 @@ html[data-wujie="1"] .studio-workbench {
 .quad-cell img {
   width: 100%;
   height: 100%;
-  object-fit: cover;
+  object-fit: contain;
   display: block;
 }
 
@@ -1237,6 +1247,16 @@ html[data-wujie="1"] .studio-workbench {
   color: #fff;
 }
 
+.stage-single-wrap {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 54px 36px;
+}
+
 .stage-single-img {
   max-width: 100%;
   max-height: 100%;
@@ -1244,6 +1264,85 @@ html[data-wujie="1"] .studio-workbench {
   border-radius: 9px;
   cursor: zoom-in;
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+}
+
+.stage-nav-btn {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 40px;
+  height: 40px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(14, 20, 17, 0.72);
+  color: #f4f8f5;
+  font-size: 24px;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  backdrop-filter: blur(8px);
+  z-index: 2;
+  transition: background 0.15s ease, border-color 0.15s ease, transform 0.15s ease;
+}
+
+.stage-nav-btn:hover {
+  background: rgba(8, 126, 96, 0.88);
+  border-color: var(--accent);
+  color: #ffffff;
+}
+
+.stage-nav-btn:active {
+  transform: translateY(-50%) scale(0.95);
+}
+
+.stage-nav-btn.prev {
+  left: 8px;
+}
+
+.stage-nav-btn.next {
+  right: 8px;
+}
+
+.stage-single-dots {
+  position: absolute;
+  left: 50%;
+  bottom: 4px;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border-radius: 999px;
+  background: rgba(14, 20, 17, 0.76);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  backdrop-filter: blur(8px);
+  z-index: 2;
+}
+
+.stage-single-dot {
+  height: 22px;
+  min-width: 30px;
+  padding: 0 8px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: rgba(238, 244, 240, 0.74);
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.stage-single-dot:hover {
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.stage-single-dot.active {
+  background: var(--accent);
+  color: var(--accent-ink);
 }
 
 .session-strip-bar {
@@ -1691,15 +1790,36 @@ dialog::backdrop {
   gap: 10px;
 }
 
+.lightbox-stage {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 240px;
+  padding: 0 54px;
+}
+
 .lightbox-img {
-  max-width: 88vw;
+  max-width: calc(88vw - 108px);
   max-height: 82vh;
   object-fit: contain;
   border-radius: 8px;
 }
 
+.lightbox-footer {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.lightbox-counter {
+  color: rgba(238, 244, 240, 0.78);
+}
+
 .lightbox-close {
-  align-self: flex-end;
+  margin-left: auto;
 }
 
 @media (max-width: 960px) {
@@ -1707,6 +1827,18 @@ dialog::backdrop {
     grid-template-columns: 1fr;
     height: auto;
     overflow: visible;
+  }
+  .stage-canvas-box {
+    min-height: 440px;
+  }
+  .stage-single-wrap {
+    padding: 0 42px 36px;
+  }
+  .lightbox-stage {
+    padding: 0 42px;
+  }
+  .lightbox-img {
+    max-width: calc(88vw - 84px);
   }
   .acct-grid,
   .form-grid {
