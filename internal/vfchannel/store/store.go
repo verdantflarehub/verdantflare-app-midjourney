@@ -35,6 +35,36 @@ func (t *Tx) Query(q string, args ...any) (*sql.Rows, error) {
 	return t.c.QueryContext(t.ctx, q, args...)
 }
 
+func ensureGalleryHiddenColumn(t *Tx) error {
+	colRows, err := t.Query("PRAGMA table_info(calls)")
+	if err != nil {
+		return err
+	}
+	hasGalleryHidden := false
+	for colRows.Next() {
+		var cid, notNull, pk int
+		var name, colType string
+		var dflt sql.NullString
+		if err = colRows.Scan(&cid, &name, &colType, &notNull, &dflt, &pk); err != nil {
+			colRows.Close()
+			return err
+		}
+		if name == "gallery_hidden" {
+			hasGalleryHidden = true
+		}
+	}
+	err = colRows.Err()
+	colRows.Close()
+	if err != nil {
+		return err
+	}
+	if !hasGalleryHidden {
+		_, err = t.Exec("ALTER TABLE calls ADD COLUMN gallery_hidden INTEGER NOT NULL DEFAULT 0")
+		return err
+	}
+	return nil
+}
+
 func Open(ctx context.Context, path, organization string) (*Store, error) {
 	if organization == "" {
 		return nil, fmt.Errorf("binding organization required")
@@ -63,6 +93,9 @@ func Open(ctx context.Context, path, organization string) (*Store, error) {
 	s := &Store{db, organization}
 	err = s.Write(ctx, func(t *Tx) error {
 		if _, err := t.Exec(schema); err != nil {
+			return err
+		}
+		if err := ensureGalleryHiddenColumn(t); err != nil {
 			return err
 		}
 		// Additional indexes enforce constraints independently of application code.

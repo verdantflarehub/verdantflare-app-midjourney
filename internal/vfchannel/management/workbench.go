@@ -312,7 +312,141 @@ func (a *API) readCallInputBytes(r *http.Request, root, callID string, ordinal i
 	return b, info, ordinal, nil
 }
 
+func outputsOnDisk(root, callID string, outputs []media.Output) bool {
+	if root == "" || len(outputs) == 0 {
+		return false
+	}
+	dir, err := media.Dir(root, callID)
+	if err != nil {
+		return false
+	}
+	for _, out := range outputs {
+		p, err := ensureRegularInsideRoot(root, filepath.Join(dir, out.Filename))
+		if err != nil {
+			return false
+		}
+		st, err := os.Stat(p)
+		if err != nil || st.Size() == 0 {
+			return false
+		}
+	}
+	return true
+}
+
+func hasAnyOutputFileOnDisk(root, callID string) bool {
+	if root == "" {
+		return false
+	}
+	dir, err := media.Dir(root, callID)
+	if err != nil {
+		return false
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return false
+	}
+	for _, entry := range entries {
+		if entry.IsDir() || entry.Type()&os.ModeSymlink != 0 {
+			continue
+		}
+		if info, err := entry.Info(); err == nil && info.Size() > 0 {
+			return true
+		}
+	}
+	return false
+}
+
 func (a *API) workbenchRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("POST /v1/calls/cleanup", func(w http.ResponseWriter, r *http.Request) {
+		type cleanupItem struct {
+			CallID string `json:"call_id"`
+			Kind   string `json:"kind"`
+		}
+		var req struct {
+			Items []cleanupItem `json:"items"`
+		}
+		if decode(w, r, 65536, &req) != nil || len(req.Items) < 1 || len(req.Items) > 200 {
+			server.WriteError(w, &server.Error{Code: "INVALID_FIELD", Status: 422}, true)
+			return
+		}
+		seen := make(map[string]bool, len(req.Items))
+		for i := range req.Items {
+			id := strings.TrimSpace(req.Items[i].CallID)
+			kind := strings.TrimSpace(req.Items[i].Kind)
+			if id == "" || len(id) > 128 || seen[id] || (kind != "review" && kind != "failed") {
+				server.WriteError(w, &server.Error{Code: "INVALID_FIELD", Status: 422}, true)
+				return
+			}
+			req.Items[i].CallID = id
+			req.Items[i].Kind = kind
+			seen[id] = true
+		}
+		root, _ := a.dataRoot()
+		now := time.Now().UTC()
+		recovered, removed, kept := 0, 0, 0
+		err := a.Store.Write(r.Context(), func(t *store.Tx) error {
+			for _, item := range req.Items {
+				var createdAt string
+				var galleryHidden int
+				err := t.Row("SELECT created_at,gallery_hidden FROM calls WHERE call_id=? AND organization_id=?", item.CallID, a.Store.Organization).Scan(&createdAt, &galleryHidden)
+				if errors.Is(err, sql.ErrNoRows) {
+					kept++
+					continue
+				}
+				if err != nil {
+					return err
+				}
+				if galleryHidden != 0 {
+					kept++
+					continue
+				}
+				c, err := server.ReadCall(t, "call_id=? AND organization_id=?", item.CallID, a.Store.Organization)
+				if err != nil {
+					return err
+				}
+				if len(c.Outputs) > 0 {
+					if c.State != "succeeded" && (c.State == "failed" || c.State == "rejected" || c.State == "cancelled") && outputsOnDisk(root, c.ID, c.Outputs) {
+						if _, err = t.Exec("UPDATE calls SET state='succeeded',reason_code='',gallery_hidden=0,revision=revision+1 WHERE call_id=? AND organization_id=?", c.ID, a.Store.Organization); err != nil {
+							return err
+						}
+						recovered++
+					} else {
+						kept++
+					}
+					continue
+				}
+				if hasAnyOutputFileOnDisk(root, c.ID) {
+					kept++
+					continue
+				}
+				actualKind := callCleanupKind(c.State, createdAt, galleryHidden, len(c.Outputs), now)
+				if actualKind == "" || actualKind != item.Kind {
+					kept++
+					continue
+				}
+				if item.Kind == "failed" {
+					if _, err = t.Exec("UPDATE calls SET gallery_hidden=1 WHERE call_id=? AND organization_id=?", c.ID, a.Store.Organization); err != nil {
+						return err
+					}
+					removed++
+					continue
+				}
+				kept++
+			}
+			return nil
+		})
+		if err != nil {
+			server.WriteError(w, err, true)
+			return
+		}
+		server.JSON(w, 200, map[string]any{
+			"schema_version": 1,
+			"recovered":      recovered,
+			"removed":        removed,
+			"kept":           kept,
+		})
+	})
+
 	mux.HandleFunc("POST /v1/calls/inputs", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			DataURL string `json:"data_url"`

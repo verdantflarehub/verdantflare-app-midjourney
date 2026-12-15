@@ -3,6 +3,7 @@ package management
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/base64"
 	"encoding/json"
 	"image"
@@ -445,14 +446,299 @@ func TestDashboardVersionMatchesRootAndThreePageWorkbenchAssets(t *testing.T) {
 
 	_, h, _ := workbenchFixture(t)
 	html := invoke(h, "GET", "/index.html", "").Body.String()
-	for _, token := range []string{"我的作品", "创建与编辑", "渠道管理", "4 宫格候选", "单张大图"} {
+	for _, token := range []string{"我的作品", "创建与编辑", "渠道管理", "4 宫格候选", "单张大图", "清理任务", "worksCleanBtn", "cleanup-dialog"} {
 		if !strings.Contains(html, token) {
 			t.Fatalf("index.html missing %q", token)
 		}
+	}
+	if strings.Contains(html, "style=") {
+		t.Fatal("index.html must not contain inline style attributes under CSP")
 	}
 	for _, banned := range []string{"应用中心 /", "渠道管理 /", "A01", "T1.2", "prompt_vault"} {
 		if strings.Contains(html, banned) {
 			t.Fatalf("index.html contains banned copy %q", banned)
 		}
+	}
+}
+
+func TestLegacySQLiteMigrationAndWorksCleanup(t *testing.T) {
+	ctx := context.Background()
+
+	// 1. Create a pre-v0.1.27 SQLite database whose calls table lacks gallery_hidden.
+	legacyDir := t.TempDir()
+	legacyDBPath := filepath.Join(legacyDir, "legacy_state.db")
+	rawDB, err := sql.Open("sqlite", legacyDBPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacyDDL := `
+CREATE TABLE accounts (
+  id TEXT PRIMARY KEY, label TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1,
+  priority INTEGER NOT NULL DEFAULT 100, proxy_url TEXT NOT NULL DEFAULT '',
+  policy_json TEXT NOT NULL, pause_json TEXT NOT NULL DEFAULT '{}',
+  throttle_json TEXT NOT NULL DEFAULT '{}', cached_json TEXT NOT NULL DEFAULT '{}',
+  epoch INTEGER NOT NULL DEFAULT 0, revision INTEGER NOT NULL DEFAULT 1,
+  archived_at TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+);
+CREATE TABLE calls (
+  call_id TEXT PRIMARY KEY, organization_id TEXT NOT NULL, idempotency_key TEXT NOT NULL,
+  request_hash TEXT NOT NULL, domain_task_id TEXT NOT NULL, project_id TEXT NOT NULL,
+  user_id TEXT NOT NULL, source TEXT NOT NULL DEFAULT 'image-mcp',
+  account_id TEXT NOT NULL REFERENCES accounts(id), account_pinned INTEGER NOT NULL DEFAULT 0,
+  requested_account TEXT, capability_id TEXT NOT NULL, model_id TEXT NOT NULL,
+  speed TEXT NOT NULL, state TEXT NOT NULL, accepted INTEGER,
+  reason_code TEXT NOT NULL DEFAULT '', provider_job_id TEXT NOT NULL DEFAULT '',
+  parent_job_id TEXT NOT NULL DEFAULT '', budget_limit TEXT NOT NULL DEFAULT '',
+  budget_estimate TEXT NOT NULL DEFAULT '', settlement_amount TEXT NOT NULL DEFAULT '',
+  settlement_source TEXT NOT NULL DEFAULT 'estimate', params_json TEXT NOT NULL,
+  validation_run INTEGER NOT NULL DEFAULT 0, resubmit_of TEXT REFERENCES calls(call_id),
+  revision INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL,
+  submitted_at TEXT, finished_at TEXT,
+  UNIQUE (organization_id, idempotency_key)
+);
+INSERT INTO accounts(id,label,policy_json,created_at,updated_at) VALUES('default','默认账号',` + "'" + store.DefaultPolicy + "'" + `,'2026-04-01T00:00:00Z','2026-04-01T00:00:00Z');
+INSERT INTO calls(call_id,organization_id,idempotency_key,request_hash,domain_task_id,project_id,user_id,account_id,capability_id,model_id,speed,state,params_json,created_at)
+VALUES('call_legacy_01','org','k_legacy','h1','t1','p1','u1','default','mj.v9.generate','midjourney-v9','fast','failed','{}','2026-04-01T00:00:00Z');
+`
+	if _, err = rawDB.Exec(legacyDDL); err != nil {
+		rawDB.Close()
+		t.Fatal(err)
+	}
+	if err = rawDB.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	upgraded, err := store.Open(ctx, legacyDBPath, "org")
+	if err != nil {
+		t.Fatalf("store.Open failed on legacy DB without gallery_hidden: %v", err)
+	}
+	var legacyHidden int
+	if err = upgraded.DB.QueryRow("SELECT gallery_hidden FROM calls WHERE call_id='call_legacy_01'").Scan(&legacyHidden); err != nil {
+		upgraded.DB.Close()
+		t.Fatalf("expected gallery_hidden column after store.Open migration: %v", err)
+	}
+	if legacyHidden != 0 {
+		upgraded.DB.Close()
+		t.Fatalf("expected default gallery_hidden=0, got %d", legacyHidden)
+	}
+	upgraded.DB.Close()
+
+	// 2. Test POST /v1/calls/cleanup and POST /v1/calls/search exclude_hidden separation.
+	a, h, root := workbenchFixture(t)
+
+	// Invalid cleanup requests must return 422 with top-level "code":"INVALID_FIELD".
+	badEmpty := invoke(h, "POST", "/v1/calls/cleanup", `{"items":[]}`)
+	expectTopLevelErrorCode(t, badEmpty.Code, badEmpty.Body.Bytes(), 422, "INVALID_FIELD")
+	badKind := invoke(h, "POST", "/v1/calls/cleanup", `{"items":[{"call_id":"call_1","kind":"unknown"}]}`)
+	expectTopLevelErrorCode(t, badKind.Code, badKind.Body.Bytes(), 422, "INVALID_FIELD")
+	badDup := invoke(h, "POST", "/v1/calls/cleanup", `{"items":[{"call_id":"call_1","kind":"failed"},{"call_id":"call_1","kind":"failed"}]}`)
+	expectTopLevelErrorCode(t, badDup.Code, badDup.Body.Bytes(), 422, "INVALID_FIELD")
+
+	// Prepare 4 calls:
+	// (a) failedNoOutID: failed without outputs -> should be hidden (removed: 1)
+	// (b) succeededOutID: succeeded with 4 persisted outputs -> must NEVER be hidden
+	// (c) failedWithOutID: marked failed in DB despite having persisted call_outputs -> must NEVER be hidden (recovered: 1)
+	// (d) unknownID: acceptance_unknown without outputs -> must be safely retained (kept: 1)
+	submitCall := func(opID string) string {
+		t.Helper()
+		payload := `{"operation_id":"` + opID + `","model_id":"midjourney-v9","mode":"generate","prompt":"清理任务契约测试 ` + opID + `","params":{"speed":"fast"}}`
+		res := invoke(h, "POST", "/v1/calls/submit", payload)
+		if res.Code != 200 {
+			t.Fatalf("submit %s failed: %d %s", opID, res.Code, res.Body.String())
+		}
+		var doc struct {
+			Call server.Call `json:"call"`
+		}
+		if err := json.Unmarshal(res.Body.Bytes(), &doc); err != nil {
+			t.Fatal(err)
+		}
+		return doc.Call.ID
+	}
+
+	failedNoOutID := submitCall("op_clean_failed_1")
+	if _, err := a.Store.DB.Exec("UPDATE calls SET state='failed',reason_code='submit_rejected',finished_at=? WHERE call_id=?", store.Stamp(), failedNoOutID); err != nil {
+		t.Fatal(err)
+	}
+
+	succeededOutID := submitCall("op_clean_ok_1")
+	if _, err := a.Service.Claim(ctx, succeededOutID, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Service.SubmissionResult(ctx, succeededOutID, "job_clean_ok_1", 200, nil); err != nil {
+		t.Fatal(err)
+	}
+	imgBytes, _ := makePNGDataURL(t, 320, 180)
+	if err := media.Persist(root, succeededOutID, "job_clean_ok_1", [][]byte{imgBytes, imgBytes, imgBytes, imgBytes}, nil, func(m media.Manifest) error {
+		return a.Service.CommitOutputs(ctx, m)
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	failedWithOutID := submitCall("op_clean_has_outputs_1")
+	if _, err := a.Store.DB.Exec("UPDATE accounts SET throttle_json='{}' WHERE id='default'"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.Service.Claim(ctx, failedWithOutID, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Service.SubmissionResult(ctx, failedWithOutID, "job_clean_has_out_1", 200, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := media.Persist(root, failedWithOutID, "job_clean_has_out_1", [][]byte{imgBytes, imgBytes, imgBytes, imgBytes}, nil, func(m media.Manifest) error {
+		return a.Service.CommitOutputs(ctx, m)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.Store.DB.Exec("UPDATE calls SET state='failed',reason_code='late_error' WHERE call_id=?", failedWithOutID); err != nil {
+		t.Fatal(err)
+	}
+
+	unknownID := submitCall("op_clean_unknown_1")
+	if _, err := a.Store.DB.Exec("UPDATE calls SET state='acceptance_unknown',reason_code='submit_unknown' WHERE call_id=?", unknownID); err != nil {
+		t.Fatal(err)
+	}
+
+	// Verify cleanup_kind in POST /v1/calls/search before cleanup.
+	preSearch := invoke(h, "POST", "/v1/calls/search", `{"exclude_hidden":true,"limit":20}`)
+	if preSearch.Code != 200 {
+		t.Fatalf("pre-cleanup search failed: %d %s", preSearch.Code, preSearch.Body.String())
+	}
+	var preDoc struct {
+		Items []struct {
+			Call          server.Call `json:"call"`
+			GalleryHidden bool        `json:"gallery_hidden"`
+			CleanupKind   string      `json:"cleanup_kind"`
+		} `json:"items"`
+		StateCounts map[string]int `json:"state_counts"`
+	}
+	if err := json.Unmarshal(preSearch.Body.Bytes(), &preDoc); err != nil {
+		t.Fatal(err)
+	}
+	kindsByID := map[string]string{}
+	for _, it := range preDoc.Items {
+		kindsByID[it.Call.ID] = it.CleanupKind
+	}
+	if kindsByID[failedNoOutID] != "failed" {
+		t.Fatalf("expected failedNoOutID cleanup_kind='failed', got %q", kindsByID[failedNoOutID])
+	}
+	if kindsByID[unknownID] != "review" {
+		t.Fatalf("expected unknownID cleanup_kind='review', got %q", kindsByID[unknownID])
+	}
+	if kindsByID[succeededOutID] != "" {
+		t.Fatalf("expected succeededOutID cleanup_kind='', got %q", kindsByID[succeededOutID])
+	}
+
+	// 3. Execute POST /v1/calls/cleanup on failedNoOutID -> removed: 1.
+	cleanFailedRes := invoke(h, "POST", "/v1/calls/cleanup", `{"items":[{"call_id":"`+failedNoOutID+`","kind":"failed"}]}`)
+	if cleanFailedRes.Code != 200 {
+		t.Fatalf("cleanup failed call returned %d %s", cleanFailedRes.Code, cleanFailedRes.Body.String())
+	}
+	var cleanCounts struct {
+		Schema    int `json:"schema_version"`
+		Recovered int `json:"recovered"`
+		Removed   int `json:"removed"`
+		Kept      int `json:"kept"`
+	}
+	if err := json.Unmarshal(cleanFailedRes.Body.Bytes(), &cleanCounts); err != nil {
+		t.Fatal(err)
+	}
+	if cleanCounts.Schema != 1 || cleanCounts.Removed != 1 || cleanCounts.Recovered != 0 || cleanCounts.Kept != 0 {
+		t.Fatalf("unexpected cleanup response for failed call: %+v", cleanCounts)
+	}
+
+	// 4. Execute POST /v1/calls/cleanup on calls with outputs and acceptance_unknown.
+	cleanProtectedBody, _ := json.Marshal(map[string]any{
+		"items": []map[string]string{
+			{"call_id": succeededOutID, "kind": "failed"},
+			{"call_id": failedWithOutID, "kind": "failed"},
+			{"call_id": unknownID, "kind": "review"},
+		},
+	})
+	cleanProtectedRes := invoke(h, "POST", "/v1/calls/cleanup", string(cleanProtectedBody))
+	if cleanProtectedRes.Code != 200 {
+		t.Fatalf("cleanup protected calls returned %d %s", cleanProtectedRes.Code, cleanProtectedRes.Body.String())
+	}
+	if err := json.Unmarshal(cleanProtectedRes.Body.Bytes(), &cleanCounts); err != nil {
+		t.Fatal(err)
+	}
+	if cleanCounts.Removed != 0 || cleanCounts.Recovered != 1 || cleanCounts.Kept != 2 {
+		t.Fatalf("expected {recovered:1, removed:0, kept:2}, got %+v", cleanCounts)
+	}
+
+	// Also verify acceptance_unknown alone returns kept: 1.
+	cleanUnknownRes := invoke(h, "POST", "/v1/calls/cleanup", `{"items":[{"call_id":"`+unknownID+`","kind":"review"}]}`)
+	if cleanUnknownRes.Code != 200 {
+		t.Fatalf("cleanup unknown call returned %d %s", cleanUnknownRes.Code, cleanUnknownRes.Body.String())
+	}
+	if err := json.Unmarshal(cleanUnknownRes.Body.Bytes(), &cleanCounts); err != nil {
+		t.Fatal(err)
+	}
+	if cleanCounts.Kept != 1 || cleanCounts.Removed != 0 || cleanCounts.Recovered != 0 {
+		t.Fatalf("expected acceptance_unknown to be kept:1, got %+v", cleanCounts)
+	}
+
+	// 5. POST /v1/calls/search with {"exclude_hidden": true} omits failedNoOutID and has state_counts["failed"] == 0,
+	// while keeping succeededOutID, failedWithOutID (recovered to succeeded), and unknownID visible.
+	worksSearch := invoke(h, "POST", "/v1/calls/search", `{"exclude_hidden":true,"limit":20}`)
+	if worksSearch.Code != 200 {
+		t.Fatalf("works search failed: %d %s", worksSearch.Code, worksSearch.Body.String())
+	}
+	var worksDoc struct {
+		Items []struct {
+			Call          server.Call `json:"call"`
+			GalleryHidden bool        `json:"gallery_hidden"`
+		} `json:"items"`
+		StateCounts map[string]int `json:"state_counts"`
+	}
+	if err := json.Unmarshal(worksSearch.Body.Bytes(), &worksDoc); err != nil {
+		t.Fatal(err)
+	}
+	if worksDoc.StateCounts["failed"] != 0 {
+		t.Fatalf("expected exclude_hidden state_counts[failed]==0, got %+v", worksDoc.StateCounts)
+	}
+	visibleSet := map[string]bool{}
+	for _, it := range worksDoc.Items {
+		if it.GalleryHidden {
+			t.Fatalf("exclude_hidden returned hidden item %s", it.Call.ID)
+		}
+		visibleSet[it.Call.ID] = true
+	}
+	if visibleSet[failedNoOutID] {
+		t.Fatalf("exclude_hidden should not return hidden failed call %s", failedNoOutID)
+	}
+	if !visibleSet[succeededOutID] || !visibleSet[failedWithOutID] || !visibleSet[unknownID] {
+		t.Fatalf("protected calls must remain visible in works view: %+v", visibleSet)
+	}
+
+	// 6. POST /v1/calls/search without exclude_hidden (Page 3 management reconciliation ledger) still returns ALL 4 calls!
+	adminSearch := invoke(h, "POST", "/v1/calls/search", `{"limit":20}`)
+	if adminSearch.Code != 200 {
+		t.Fatalf("admin search failed: %d %s", adminSearch.Code, adminSearch.Body.String())
+	}
+	var adminDoc struct {
+		Items []struct {
+			Call          server.Call `json:"call"`
+			GalleryHidden bool        `json:"gallery_hidden"`
+			CleanupKind   string      `json:"cleanup_kind"`
+		} `json:"items"`
+		StateCounts map[string]int `json:"state_counts"`
+	}
+	if err := json.Unmarshal(adminSearch.Body.Bytes(), &adminDoc); err != nil {
+		t.Fatal(err)
+	}
+	if len(adminDoc.Items) != 4 || adminDoc.StateCounts["failed"] != 1 {
+		t.Fatalf("expected all 4 calls and failed=1 in management ledger, got len=%d counts=%+v", len(adminDoc.Items), adminDoc.StateCounts)
+	}
+	foundHiddenInAdmin := false
+	for _, it := range adminDoc.Items {
+		if it.Call.ID == failedNoOutID {
+			foundHiddenInAdmin = true
+			if !it.GalleryHidden || it.CleanupKind != "" {
+				t.Fatalf("expected hidden call to report gallery_hidden=true and cleanup_kind='', got hidden=%v kind=%q", it.GalleryHidden, it.CleanupKind)
+			}
+		}
+	}
+	if !foundHiddenInAdmin {
+		t.Fatalf("management ledger missing hidden call %s", failedNoOutID)
 	}
 }

@@ -5,10 +5,36 @@ import (
 	"net/http"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/ehmo/mj/internal/vfchannel/server"
 	"github.com/ehmo/mj/internal/vfchannel/store"
 )
+
+func parseCallTimestamp(raw string) (time.Time, error) {
+	if ts, err := time.Parse(time.RFC3339Nano, raw); err == nil {
+		return ts, nil
+	}
+	return time.Parse(time.RFC3339, raw)
+}
+
+func callCleanupKind(state, createdAt string, galleryHidden, outputCount int, now time.Time) string {
+	if galleryHidden != 0 {
+		return ""
+	}
+	if (state == "failed" || state == "rejected" || state == "cancelled") && outputCount == 0 {
+		return "failed"
+	}
+	if state == "acceptance_unknown" {
+		return "review"
+	}
+	if state == "queued" || state == "submitting" || state == "running" {
+		if created, err := parseCallTimestamp(createdAt); err == nil && now.Sub(created) >= 30*time.Minute {
+			return "review"
+		}
+	}
+	return ""
+}
 
 func (a *API) searchRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/audit/search", func(w http.ResponseWriter, r *http.Request) {
@@ -51,11 +77,12 @@ func (a *API) searchRoutes(mux *http.ServeMux) {
 
 	mux.HandleFunc("POST /v1/calls/search", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
-			Account string `json:"account_id"`
-			Model   string `json:"model_id"`
-			State   string `json:"state"`
-			Limit   int    `json:"limit"`
-			Offset  int    `json:"offset"`
+			Account       string `json:"account_id"`
+			Model         string `json:"model_id"`
+			State         string `json:"state"`
+			Limit         int    `json:"limit"`
+			Offset        int    `json:"offset"`
+			ExcludeHidden bool   `json:"exclude_hidden"`
 		}
 		if decode(w, r, 4096, &req) != nil || req.Limit < 0 || req.Limit > 200 || req.Offset < 0 {
 			server.WriteError(w, &store.Conflict{Code: "INVALID_FIELD"}, true)
@@ -87,10 +114,16 @@ func (a *API) searchRoutes(mux *http.ServeMux) {
 			return
 		}
 
+		hiddenClause := "1=1"
+		if req.ExcludeHidden {
+			hiddenClause = "c.gallery_hidden=0"
+		}
+
 		values := []any{}
 		counts := map[string]int{}
+		now := time.Now().UTC()
 		err := a.Store.Write(r.Context(), func(t *store.Tx) error {
-			query := "SELECT c.call_id,a.label,c.model_id,c.capability_id,c.speed,c.created_at,c.source,c.params_json,c.budget_estimate,c.settlement_amount,COALESCE(pv.prompt,'') FROM calls c JOIN accounts a ON a.id=c.account_id LEFT JOIN prompt_vault pv ON pv.call_id=c.call_id WHERE (?='' OR c.account_id=?) AND (?='' OR c.model_id=?) AND " + stateClause + " ORDER BY c.created_at DESC,c.call_id LIMIT ? OFFSET ?"
+			query := "SELECT c.call_id,a.label,c.model_id,c.capability_id,c.speed,c.created_at,c.source,c.params_json,c.budget_estimate,c.settlement_amount,c.gallery_hidden,COALESCE(pv.prompt,'') FROM calls c JOIN accounts a ON a.id=c.account_id LEFT JOIN prompt_vault pv ON pv.call_id=c.call_id WHERE (?='' OR c.account_id=?) AND (?='' OR c.model_id=?) AND " + hiddenClause + " AND " + stateClause + " ORDER BY c.created_at DESC,c.call_id LIMIT ? OFFSET ?"
 			args := []any{accountFilter, accountFilter, modelFilter, modelFilter}
 			args = append(args, stateArgs...)
 			args = append(args, req.Limit, req.Offset)
@@ -100,11 +133,12 @@ func (a *API) searchRoutes(mux *http.ServeMux) {
 			}
 			type entry struct {
 				id, label, model, capability, speed, created, source, paramsJSON, estimate, settlement, prompt string
+				galleryHidden                                                                                  int
 			}
 			var entries []entry
 			for rows.Next() {
 				var e entry
-				if err = rows.Scan(&e.id, &e.label, &e.model, &e.capability, &e.speed, &e.created, &e.source, &e.paramsJSON, &e.estimate, &e.settlement, &e.prompt); err != nil {
+				if err = rows.Scan(&e.id, &e.label, &e.model, &e.capability, &e.speed, &e.created, &e.source, &e.paramsJSON, &e.estimate, &e.settlement, &e.galleryHidden, &e.prompt); err != nil {
 					rows.Close()
 					return err
 				}
@@ -144,19 +178,21 @@ func (a *API) searchRoutes(mux *http.ServeMux) {
 					return err
 				}
 				values = append(values, map[string]any{
-					"call":          c,
-					"account_id":    c.Account,
-					"account_label": e.label,
-					"model_id":      e.model,
-					"capability_id": e.capability,
-					"speed":         e.speed,
-					"created_at":    e.created,
-					"prompt":        e.prompt,
-					"params":        summarizeCallParams(e.paramsJSON, e.capability, e.speed, e.source, e.estimate, e.settlement),
-					"inputs":        inputs,
+					"call":           c,
+					"account_id":     c.Account,
+					"account_label":  e.label,
+					"model_id":       e.model,
+					"capability_id":  e.capability,
+					"speed":          e.speed,
+					"created_at":     e.created,
+					"prompt":         e.prompt,
+					"params":         summarizeCallParams(e.paramsJSON, e.capability, e.speed, e.source, e.estimate, e.settlement),
+					"inputs":         inputs,
+					"gallery_hidden": e.galleryHidden != 0,
+					"cleanup_kind":   callCleanupKind(c.State, e.created, e.galleryHidden, len(c.Outputs), now),
 				})
 			}
-			rows, err = t.Query("SELECT state,count(*) FROM calls WHERE (?='' OR account_id=?) AND (?='' OR model_id=?) GROUP BY state", accountFilter, accountFilter, modelFilter, modelFilter)
+			rows, err = t.Query("SELECT c.state,count(*) FROM calls c WHERE (?='' OR c.account_id=?) AND (?='' OR c.model_id=?) AND "+hiddenClause+" GROUP BY c.state", accountFilter, accountFilter, modelFilter, modelFilter)
 			if err != nil {
 				return err
 			}

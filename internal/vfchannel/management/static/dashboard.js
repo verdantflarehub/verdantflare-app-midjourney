@@ -45,7 +45,27 @@ const ERROR_TEXT = {
   MEDIA_NOT_FOUND: "图像文件尚未产出或已过期清理 (MEDIA_NOT_FOUND)",
   INPUT_NOT_FOUND: "暂存参考图已过期，请重新选择图片 (INPUT_NOT_FOUND)",
   MEDIA_TOO_LARGE: "图像体积超出传输上限 (MEDIA_TOO_LARGE)",
+  HUMAN_OPERATING: "当前会员账号正处于「人工接管中」，请前往渠道管理结束接管后再生成 (HUMAN_OPERATING)",
+  MANUAL: "当前会员账号已手动暂停队列，请前往渠道管理恢复调度后再生成 (MANUAL)",
+  SOFTBAN: "当前会员账号触发风控冷却，请前往渠道管理查看状态 (SOFTBAN)",
+  CLOUDFLARE_CHALLENGE: "当前会员账号触发人机验证，请前往渠道管理打开远程桌面处理 (CLOUDFLARE_CHALLENGE)",
+  SUBMISSION_UNKNOWN: "当前账号存在未决提交记录，请先前往渠道管理完成对账后再生成 (SUBMISSION_UNKNOWN)",
+  RATE_LIMITED: "当前会员账号触发限流，请稍后再试 (RATE_LIMITED)",
+  CHANNEL_UNAVAILABLE: "当前渠道暂不可用，请前往渠道管理检查槽位状态 (CHANNEL_UNAVAILABLE)",
 };
+
+const MANAGE_ACTION_ERROR_CODES = new Set([
+  "HUMAN_OPERATING",
+  "MANUAL",
+  "SOFTBAN",
+  "CLOUDFLARE_CHALLENGE",
+  "SUBMISSION_UNKNOWN",
+  "NO_AVAILABLE_ACCOUNT",
+  "AUTHORIZATION_REQUIRED",
+  "BROWSER_UNAVAILABLE",
+  "PROXY_UNAVAILABLE",
+  "CHANNEL_UNAVAILABLE",
+]);
 
 function formatApiError(code) {
   if (!code) return "请求失败";
@@ -78,6 +98,7 @@ const state = {
   activeTaskId: "",
   selectedCellIdx: 0,
   stageView: "quad",
+  submitting: false,
 };
 
 const mediaCache = new Map();
@@ -87,6 +108,9 @@ let activeMediaLoads = 0;
 let renderSerial = 0;
 let currentRoute = "";
 let pollTimer = null;
+let cleanupCandidates = [];
+let cleanupSnapshot = [];
+let cleanupBusy = false;
 
 async function api(path, method = "GET", body) {
   const sdk = window.$wujie?.props?.appSDK;
@@ -98,7 +122,9 @@ async function api(path, method = "GET", body) {
     });
     if (response.status < 200 || response.status >= 300) {
       const code = response.data?.code || response.data?.error?.code;
-      throw new Error(formatApiError(code));
+      const err = new Error(formatApiError(code));
+      err.code = code || "";
+      throw err;
     }
     return response.data;
   }
@@ -111,7 +137,9 @@ async function api(path, method = "GET", body) {
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
     const code = data?.code || data?.error?.code;
-    throw new Error(formatApiError(code));
+    const err = new Error(formatApiError(code));
+    err.code = code || "";
+    throw err;
   }
   return data;
 }
@@ -125,6 +153,26 @@ const mutation = (revision, fields = {}) => ({
 function notice(text) {
   const el = $("notice");
   if (el) el.textContent = text || "";
+}
+
+function showSubmitFeedback(message, code = "", isError = true) {
+  const el = $("submitFeedback");
+  if (!el) return;
+  if (!message) {
+    el.hidden = true;
+    el.innerHTML = "";
+    el.classList.remove("is-error");
+    return;
+  }
+  el.hidden = false;
+  el.classList.toggle("is-error", Boolean(isError));
+  const actionHtml = MANAGE_ACTION_ERROR_CODES.has(code)
+    ? `<button type="button" class="submit-feedback-action" data-page="manage">前往渠道管理处理 →</button>`
+    : "";
+  el.innerHTML = `<div class="submit-feedback-head">
+    <span>${esc(message)}</span>
+    <button type="button" class="submit-feedback-close" data-close-feedback="1" aria-label="关闭提示">×</button>
+  </div>${actionHtml}`;
 }
 
 function fetchRecords(kind, payload) {
@@ -228,6 +276,29 @@ function formatTime(iso) {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
+function itemCleanupKind(item) {
+  if (!item || item.gallery_hidden) return "";
+  if (typeof item.cleanup_kind === "string") return item.cleanup_kind;
+  const st = item?.call?.state || "";
+  const outLen = item?.call?.outputs?.length || 0;
+  if ((st === "failed" || st === "rejected" || st === "cancelled") && outLen === 0) {
+    return "failed";
+  }
+  if (st === "acceptance_unknown") return "review";
+  if (st === "queued" || st === "submitting" || st === "running") {
+    const ts = Date.parse(item.created_at || "");
+    if (!Number.isNaN(ts) && Date.now() - ts >= 30 * 60 * 1000) return "review";
+  }
+  return "";
+}
+
+function isStudioStripItem(item) {
+  if (!item || item.gallery_hidden) return false;
+  const st = item?.call?.state || "";
+  if (st === "succeeded" && (item?.call?.outputs?.length || 0) > 0) return true;
+  return st === "queued" || st === "submitting" || st === "running";
+}
+
 function callStatusBadge(item) {
   const st = item?.call?.state || "";
   const outLen = item?.call?.outputs?.length || 0;
@@ -245,12 +316,13 @@ function isRunningState(st) {
 }
 
 function activeTask() {
-  if (!state.calls.length) return null;
+  const visible = state.calls.filter((x) => !x.gallery_hidden);
+  if (!visible.length) return null;
   if (state.activeTaskId) {
-    const found = state.calls.find((x) => x.call.call_id === state.activeTaskId);
+    const found = visible.find((x) => x.call.call_id === state.activeTaskId);
     if (found) return found;
   }
-  return state.calls[0];
+  return visible.find(isStudioStripItem) || null;
 }
 
 function updateBreadcrumb() {
@@ -316,18 +388,33 @@ function populateAccountSelects() {
 
 /* ==================== PAGE 1: 我的作品 ==================== */
 function renderWorks() {
-  const succeededTotal = state.calls.filter((x) => x.call.state === "succeeded").length;
-  const runningTotal = state.calls.filter((x) => isRunningState(x.call.state)).length;
-  const failedTotal = state.calls.filter(
-    (x) => x.call.state === "failed" || x.call.state === "cancelled",
-  ).length;
+  const visibleCalls = state.calls.filter((x) => !x.gallery_hidden);
+  const isInFlightNotReview = (x) =>
+    itemCleanupKind(x) !== "review" &&
+    (x.call.state === "queued" || x.call.state === "submitting" || x.call.state === "running");
+  const isFailedState = (x) =>
+    x.call.state === "failed" || x.call.state === "rejected" || x.call.state === "cancelled";
+
+  const succeededTotal = visibleCalls.filter((x) => x.call.state === "succeeded").length;
+  const runningTotal = visibleCalls.filter(isInFlightNotReview).length;
+  const reviewTotal = visibleCalls.filter((x) => itemCleanupKind(x) === "review").length;
+  const failedTotal = visibleCalls.filter(isFailedState).length;
+
+  if (state.worksStatus === "review" && reviewTotal === 0) {
+    state.worksStatus = "all";
+  }
 
   $("worksCountBadge").textContent = String(succeededTotal);
+  const reviewChip = $("worksReviewChip");
+  if (reviewChip) {
+    reviewChip.hidden = reviewTotal === 0;
+  }
 
   const chipLabels = {
-    all: `全部 ${state.calls.length}`,
+    all: `全部 ${visibleCalls.length}`,
     succeeded: `已出图 ${succeededTotal}`,
     running: `进行中 ${runningTotal}`,
+    review: `待核对 ${reviewTotal}`,
     failed: `失败 ${failedTotal}`,
   };
   document.querySelectorAll("#statusChipBar .status-chip").forEach((btn) => {
@@ -341,11 +428,12 @@ function renderWorks() {
   const af = $("worksAcctFilter")?.value || "all";
   const q = ($("worksSearch")?.value || "").trim().toLowerCase();
 
-  const filtered = state.calls.filter((item) => {
+  const filtered = visibleCalls.filter((item) => {
     const st = item.call.state;
     if (state.worksStatus === "succeeded" && st !== "succeeded") return false;
-    if (state.worksStatus === "running" && !isRunningState(st)) return false;
-    if (state.worksStatus === "failed" && st !== "failed" && st !== "cancelled") return false;
+    if (state.worksStatus === "running" && !isInFlightNotReview(item)) return false;
+    if (state.worksStatus === "review" && itemCleanupKind(item) !== "review") return false;
+    if (state.worksStatus === "failed" && !isFailedState(item)) return false;
     if (mf !== "all" && item.model_id !== mf) return false;
     const itemMode = item.params?.mode || "generate";
     if (modeF !== "all" && itemMode !== modeF) return false;
@@ -357,6 +445,15 @@ function renderWorks() {
     return true;
   });
 
+  cleanupCandidates = filtered.filter((item) => {
+    const kind = itemCleanupKind(item);
+    return kind === "review" || kind === "failed";
+  });
+  const cleanBtn = $("worksCleanBtn");
+  if (cleanBtn) {
+    cleanBtn.disabled = cleanupCandidates.length === 0;
+  }
+
   const grid = $("worksGrid");
   if (!filtered.length) {
     grid.innerHTML = `<div class="works-empty">暂无匹配的图像作品，可点击右上角「+ 创建 / 编辑图像」提交创作任务</div>`;
@@ -366,7 +463,10 @@ function renderWorks() {
   grid.innerHTML = filtered
     .map((item) => {
       const callId = item.call.call_id;
-      const badge = callStatusBadge(item);
+      const badge =
+        itemCleanupKind(item) === "review"
+          ? { text: "待核对", cls: "warn" }
+          : callStatusBadge(item);
       const ar = item.params?.aspect_ratio || "1:1";
       const outLen = item.call.outputs?.length || 0;
       const hasThumb = item.call.state === "succeeded" && outLen > 0;
@@ -446,7 +546,13 @@ function syncRailUI() {
     ? `编辑参考图 (${state.studioRefs.length}/4)`
     : `参考垫图 (${state.studioRefs.length}/4 · 可选)`;
   $("promptTitle").textContent = isEdit ? "编辑指令" : "提示词";
-  $("submitBtn").textContent = isEdit ? "生成 4 候选编辑图像" : "生成 4 候选图像";
+  const submitBtn = $("submitBtn");
+  submitBtn.disabled = state.submitting;
+  if (state.submitting) {
+    submitBtn.innerHTML = `<span class="btn-spinner" aria-hidden="true"></span><span>正在提交创作任务…</span>`;
+  } else {
+    submitBtn.textContent = isEdit ? "生成 4 候选编辑图像" : "生成 4 候选图像";
+  }
   $("clearRefsBtn").hidden = state.studioRefs.length === 0;
 
   const tiles = [];
@@ -516,6 +622,7 @@ function renderStage() {
   $("viewSingleBtn").classList.toggle("active", state.stageView === "single");
 
   filmstrip.innerHTML = state.calls
+    .filter(isStudioStripItem)
     .slice(0, 16)
     .map((item) => {
       const cid = item.call.call_id;
@@ -523,7 +630,8 @@ function renderStage() {
       const hasOut = item.call.state === "succeeded" && (item.call.outputs?.length || 0) > 0;
       const cached = hasOut ? mediaCache.get(mediaKey(cid, "output", 1, true)) : "";
       const badge = callStatusBadge(item);
-      return `<div class="film-thumb ${isCurrent ? "active" : ""}" data-film-call="${esc(cid)}" title="${esc(cid)}">
+      const running = isRunningState(item.call.state);
+      return `<div class="film-thumb ${isCurrent ? "active" : ""} ${running ? "is-running" : ""}" data-film-call="${esc(cid)}" title="${esc(cid)}">
         ${
           hasOut
             ? `<img ${cached ? `src="${esc(cached)}"` : ""} data-media-call="${esc(cid)}" data-media-kind="output" data-media-idx="1" data-media-thumb="1" alt="${esc(cid)}" />`
@@ -559,10 +667,22 @@ function renderStage() {
     singleImg.hidden = true;
     emptyBox.hidden = false;
     const badge = callStatusBadge(t);
-    const sub = isRunningState(t.call.state)
+    const running = isRunningState(t.call.state);
+    const sub = running
       ? "任务已入队并由对应会员槽位执行，舞台每 3 秒自动刷新进度…"
       : `任务未产出图像（原因：${t.call.reason_code || t.call.state}）`;
-    emptyBox.innerHTML = `<div class="stage-empty-title">${esc(badge.text)} · ${esc(t.call.call_id)}</div><div class="stage-empty-sub">${esc(sub)}</div>`;
+    const loadingVisual = running
+      ? `<div class="stage-spinner" aria-hidden="true"></div>`
+      : "";
+    const loadingGrid = running
+      ? `<div class="stage-loading-grid" aria-hidden="true">
+          <div class="stage-loading-cell"></div>
+          <div class="stage-loading-cell"></div>
+          <div class="stage-loading-cell"></div>
+          <div class="stage-loading-cell"></div>
+        </div>`
+      : "";
+    emptyBox.innerHTML = `${loadingVisual}<div class="stage-empty-title">${esc(badge.text)} · ${esc(t.call.call_id)}</div><div class="stage-empty-sub">${esc(sub)}</div>${loadingGrid}`;
     return;
   }
 
@@ -745,22 +865,30 @@ async function resolveInputRefForSubmit(ref) {
 }
 
 async function submitStudioTask() {
-  const btn = $("submitBtn");
+  if (state.submitting) return;
   const prompt = ($("promptInput").value || "").trim();
+  showSubmitFeedback("");
   if (!prompt) {
-    notice("请输入画面提示词或编辑指令");
+    const msg = "请输入画面提示词或编辑指令";
+    notice(msg);
+    showSubmitFeedback(msg, "", false);
     $("promptInput").focus();
     return;
   }
   if (prompt.includes("--")) {
-    notice("请勿在提示词中手写 -- 参数后缀，请通过下方胶囊与「更多」面板设置");
+    const msg = "请勿在提示词中手写 -- 参数后缀，请通过下方胶囊与「更多」面板设置";
+    notice(msg);
+    showSubmitFeedback(msg, "UNSUPPORTED_PARAMETER", true);
     return;
   }
   if (state.studioMode === "edit" && state.studioRefs.length < 1) {
-    notice("编辑图像模式需要至少添加 1 张参考底图");
+    const msg = "编辑图像模式需要至少添加 1 张参考底图";
+    notice(msg);
+    showSubmitFeedback(msg, "", false);
     return;
   }
-  btn.disabled = true;
+  state.submitting = true;
+  syncRailUI();
   notice("正在提交创作任务…");
   try {
     const inputs = [];
@@ -810,8 +938,10 @@ async function submitStudioTask() {
     ensurePolling();
   } catch (e) {
     notice(e.message);
+    showSubmitFeedback(e.message, e.code || "", true);
   } finally {
-    btn.disabled = false;
+    state.submitting = false;
+    syncRailUI();
   }
 }
 
@@ -1333,6 +1463,7 @@ async function renderManageOverview(serial) {
     const result = await fetchRecords(kind, {
       account_id: state.manageFilter,
       limit: 100,
+      ...(kind === "calls" ? { exclude_hidden: false } : {}),
     });
     if (serial !== renderSerial) return;
     const filterSelect = `<div class="panel-head">
@@ -1517,11 +1648,12 @@ function goRoute(targetHash) {
 }
 
 async function refreshCallsOnly() {
-  const res = await fetchRecords("calls", { limit: 100 });
+  const res = await fetchRecords("calls", { limit: 100, exclude_hidden: true });
   state.calls = Array.isArray(res.items) ? res.items : [];
   state.stateCounts = res.state_counts || {};
-  if (!state.activeTaskId && state.calls.length > 0) {
-    hydrateFromTask(state.calls[0]);
+  const firstStudio = state.calls.find(isStudioStripItem);
+  if (!state.activeTaskId && firstStudio) {
+    hydrateFromTask(firstStudio);
   } else {
     syncRailUI();
     renderStage();
@@ -1561,7 +1693,7 @@ async function render() {
       api("accounts/search", "POST", {}),
       api("desktop"),
       api("proxies").catch(() => state.proxies),
-      fetchRecords("calls", { limit: 100 }),
+      fetchRecords("calls", { limit: 100, exclude_hidden: true }),
     ]);
     if (serial !== renderSerial) return;
     state.accounts = accountsDoc.accounts || [];
@@ -1576,8 +1708,9 @@ async function render() {
 
     if (!initialHydrated) {
       initialHydrated = true;
-      if (state.calls.length > 0) {
-        hydrateFromTask(state.calls[0]);
+      const firstStudio = state.calls.find(isStudioStripItem);
+      if (firstStudio) {
+        hydrateFromTask(firstStudio);
       } else {
         syncRailUI();
         renderStage();
@@ -1623,6 +1756,11 @@ document.addEventListener("click", (e) => {
   if (link && link.hash && link.hash.startsWith(ROOT)) {
     e.preventDefault();
     goRoute(link.hash);
+    return;
+  }
+
+  if (e.target.closest("[data-close-feedback]")) {
+    showSubmitFeedback("");
     return;
   }
 
@@ -1826,6 +1964,10 @@ document.addEventListener("click", (e) => {
     goRoute(ROOT + "studio");
     return;
   }
+  if (e.target.closest("#worksCleanBtn")) {
+    openCleanupDialog();
+    return;
+  }
   if (e.target.closest("#worksRefreshBtn")) {
     refreshCallsOnly().catch((err) => notice(err.message));
     return;
@@ -1962,6 +2104,100 @@ $("reconcile-form").onsubmit = async (event) => {
     if (save) save.disabled = false;
   }
 };
+
+const cleanupDialog = $("cleanup-dialog");
+const cleanupInputs = cleanupDialog
+  ? Array.from(cleanupDialog.querySelectorAll('input[type="checkbox"]'))
+  : [];
+
+function selectedCleanupItems() {
+  return cleanupSnapshot.filter((t) =>
+    cleanupInputs.some((c) => c.checked && c.value === t.kind),
+  );
+}
+
+function updateCleanupDialogState() {
+  const n = selectedCleanupItems().length;
+  const applyBtn = $("cleanApplyBtn");
+  if (!applyBtn) return;
+  applyBtn.disabled = n === 0 || cleanupBusy;
+  applyBtn.textContent = cleanupBusy ? "正在核对…" : `确认清理（${n}）`;
+}
+
+function openCleanupDialog() {
+  if (!cleanupDialog || !cleanupCandidates.length || cleanupBusy) return;
+  cleanupSnapshot = cleanupCandidates.slice(0, 200).map((item) => ({
+    call_id: item.call.call_id,
+    kind: itemCleanupKind(item),
+  }));
+  const reviewN = cleanupSnapshot.filter((t) => t.kind === "review").length;
+  const failedN = cleanupSnapshot.filter((t) => t.kind === "failed").length;
+  $("cleanReviewCount").textContent = `${reviewN} 项`;
+  $("cleanFailedCount").textContent = `${failedN} 项`;
+  cleanupInputs.forEach((c) => {
+    const n = c.value === "failed" ? failedN : reviewN;
+    c.disabled = n === 0;
+    if (c.value === "failed") {
+      c.checked = failedN > 0;
+    } else {
+      c.checked = failedN === 0 && reviewN > 0;
+    }
+  });
+  updateCleanupDialogState();
+  cleanupDialog.showModal();
+}
+
+if (cleanupDialog) {
+  cleanupDialog.addEventListener("change", updateCleanupDialogState);
+  cleanupDialog.addEventListener("cancel", (e) => {
+    if (cleanupBusy) e.preventDefault();
+  });
+}
+if ($("cleanCancelBtn")) {
+  $("cleanCancelBtn").onclick = () => {
+    if (!cleanupBusy) cleanupDialog?.close();
+  };
+}
+if ($("cleanApplyBtn")) {
+  $("cleanApplyBtn").onclick = async () => {
+    const items = selectedCleanupItems();
+    if (!items.length || cleanupBusy) return;
+    cleanupBusy = true;
+    $("cleanCancelBtn").disabled = true;
+    cleanupInputs.forEach((c) => {
+      c.disabled = true;
+    });
+    updateCleanupDialogState();
+    let message = "清理结果未确认，请刷新后核对。";
+    try {
+      const res = await api("calls/cleanup", "POST", { items });
+      if (res && Number.isInteger(res.removed)) {
+        const recovered = res.recovered ?? 0;
+        const removed = res.removed ?? 0;
+        const kept = res.kept ?? 0;
+        message = `已找回 ${recovered} 张图片，移出 ${removed} 条记录，保留 ${kept} 条记录。`;
+        if (
+          state.activeTaskId &&
+          items.some((it) => it.call_id === state.activeTaskId)
+        ) {
+          state.activeTaskId = "";
+        }
+        try {
+          await refreshCallsOnly();
+        } catch {
+          message += " 列表更新失败，请刷新。";
+        }
+      }
+    } catch (e) {
+      message = e?.message || message;
+    } finally {
+      cleanupBusy = false;
+      $("cleanCancelBtn").disabled = false;
+      cleanupDialog.close();
+      notice(message);
+    }
+  };
+}
 
 $("close-lightbox").onclick = () => $("lightbox-dialog").close();
 $("lightbox-dialog").addEventListener("click", (e) => {

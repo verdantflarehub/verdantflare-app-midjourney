@@ -48,6 +48,7 @@ CREATE TABLE IF NOT EXISTS calls (
   settlement_source   TEXT NOT NULL DEFAULT 'estimate',
   params_json         TEXT NOT NULL,                     -- 已规范化参数，不含提示词正文
   validation_run      INTEGER NOT NULL DEFAULT 0,        -- 1 首验受控调用（白皮书第 9.3 节）
+  gallery_hidden      INTEGER NOT NULL DEFAULT 0,        -- 1 已从我的作品视图移出（保留调用、成片与审计台账）
   resubmit_of         TEXT REFERENCES calls(call_id),    -- 人工允许重提后的新调用指向原调用
   revision            INTEGER NOT NULL DEFAULT 1,        -- 对账与状态迁移比较更新
   created_at          TEXT NOT NULL,

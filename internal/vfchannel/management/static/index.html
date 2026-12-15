@@ -55,6 +55,7 @@
             </select>
           </div>
           <div class="bar-group">
+            <button type="button" class="btn" id="worksCleanBtn" disabled>清理</button>
             <button type="button" class="btn" id="worksRefreshBtn">刷新</button>
             <button type="button" class="btn primary" id="goStudioBtn">+ 创建 / 编辑图像</button>
           </div>
@@ -65,6 +66,7 @@
             <button type="button" class="status-chip active" data-st="all">全部 0</button>
             <button type="button" class="status-chip" data-st="succeeded">已出图 0</button>
             <button type="button" class="status-chip" data-st="running">进行中 0</button>
+            <button type="button" class="status-chip" id="worksReviewChip" data-st="review" hidden>待核对 0</button>
             <button type="button" class="status-chip" data-st="failed">失败 0</button>
           </div>
           <span class="num muted-caption">仅展示经本 Midjourney 会员渠道产出的四宫格与精修成片</span>
@@ -217,6 +219,7 @@
           </div>
 
           <div class="rail-footer">
+            <div class="submit-feedback" id="submitFeedback" role="alert" hidden></div>
             <button type="button" class="generate-cta" id="submitBtn">生成 4 候选图像</button>
           </div>
         </aside>
@@ -322,6 +325,31 @@
         </div>
         <p id="reconcile-error" class="error-text" role="alert"></p>
       </form>
+    </dialog>
+
+    <dialog id="cleanup-dialog" aria-labelledby="cleanDialogTitle">
+      <div class="dialog-form cleanup-dialog-body">
+        <h3 id="cleanDialogTitle">清理任务</h3>
+        <p class="cleanup-desc">仅处理当前筛选范围内的记录。保留图片和执行历史，不会中断生成。</p>
+        <label class="cleanup-option">
+          <input type="checkbox" value="review" />
+          <span>
+            <b>待核对任务 · <span id="cleanReviewCount" class="num">0 项</span></b>
+            <small>找回已生成的图片。确认已结束且无结果的记录将移出作品列表，暂时无法确认的会保留。</small>
+          </span>
+        </label>
+        <label class="cleanup-option">
+          <input type="checkbox" value="failed" />
+          <span>
+            <b>已失败任务 · <span id="cleanFailedCount" class="num">0 项</span></b>
+            <small>将仍处于失败状态且没有图片的记录移出作品列表。</small>
+          </span>
+        </label>
+        <div class="bar-group dialog-actions">
+          <button type="button" class="btn" id="cleanCancelBtn">取消</button>
+          <button type="button" class="btn primary" id="cleanApplyBtn">确认清理（0）</button>
+        </div>
+      </div>
     </dialog>
 
     <dialog id="lightbox-dialog" class="lightbox-dialog">
