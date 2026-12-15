@@ -491,8 +491,13 @@ html[data-theme="light"] .page-tab:not(.active) .tab-badge {
   overflow: hidden;
 }
 
+html[data-wujie="1"] .app-header {
+  padding: 0 4px;
+}
+
 html[data-wujie="1"] .studio-workbench {
-  height: calc(100vh - 130px);
+  height: calc(100vh - 132px);
+  padding: 10px 2px 4px;
 }
 
 .create-rail {

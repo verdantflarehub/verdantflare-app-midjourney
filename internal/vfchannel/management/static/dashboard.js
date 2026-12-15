@@ -2029,9 +2029,11 @@ if (sdk?.navigation?.subscribe) {
 
 function syncHeight() {
   if (!host?.resize) return;
+  const appEl = document.querySelector(".channel-app");
   if (state.page === "studio") {
-    const viewport = Math.max(window.innerHeight || 0, 680);
-    host.resize(viewport);
+    const rawH = appEl ? Math.ceil(appEl.getBoundingClientRect().height) : 960;
+    const h = Math.min(Math.max(480, (window.innerHeight || 1080) - 76), rawH);
+    host.resize(h);
     return;
   }
   const h = Math.ceil(
