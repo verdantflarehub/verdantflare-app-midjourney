@@ -31,9 +31,48 @@ type Manifest struct {
 
 var callID = regexp.MustCompile(`^call_[0-9a-f]+$`)
 
+func inspectWebP(b []byte) (int, int, bool) {
+	if len(b) < 30 || string(b[0:4]) != "RIFF" || string(b[8:12]) != "WEBP" {
+		return 0, 0, false
+	}
+	riffLen := int(uint32(b[4]) | uint32(b[5])<<8 | uint32(b[6])<<16 | uint32(b[7])<<24)
+	if riffLen < 18 || riffLen+8 > len(b) {
+		return 0, 0, false
+	}
+	var w, h int
+	switch string(b[12:16]) {
+	case "VP8 ":
+		if b[23] != 0x9d || b[24] != 0x01 || b[25] != 0x2a {
+			return 0, 0, false
+		}
+		w = int(uint16(b[26])|uint16(b[27])<<8) & 0x3fff
+		h = int(uint16(b[28])|uint16(b[29])<<8) & 0x3fff
+	case "VP8L":
+		if b[20] != 0x2f {
+			return 0, 0, false
+		}
+		bits := uint32(b[21]) | uint32(b[22])<<8 | uint32(b[23])<<16 | uint32(b[24])<<24
+		w = int(bits&0x3fff) + 1
+		h = int((bits>>14)&0x3fff) + 1
+	case "VP8X":
+		w = int(uint32(b[24])|uint32(b[25])<<8|uint32(b[26])<<16) + 1
+		h = int(uint32(b[27])|uint32(b[28])<<8|uint32(b[29])<<16) + 1
+	default:
+		return 0, 0, false
+	}
+	if w <= 0 || h <= 0 || int64(w)*int64(h) > 64*1024*1024 {
+		return 0, 0, false
+	}
+	return w, h, true
+}
+
 func Inspect(b []byte) (Output, error) {
 	if len(b) == 0 || len(b) > 20<<20 {
 		return Output{}, fmt.Errorf("invalid image size")
+	}
+	if w, h, ok := inspectWebP(b); ok {
+		hash := sha256.Sum256(b)
+		return Output{MIME: "image/webp", Width: w, Height: h, SHA256: hex.EncodeToString(hash[:])}, nil
 	}
 	cfg, format, err := image.DecodeConfig(bytes.NewReader(b))
 	if err != nil || (format != "png" && format != "jpeg") || cfg.Width <= 0 || cfg.Height <= 0 || int64(cfg.Width)*int64(cfg.Height) > 64*1024*1024 {
@@ -97,6 +136,8 @@ func Persist(root, id, job string, images [][]byte, hook func(string) error, com
 		ext := "png"
 		if o.MIME == "image/jpeg" {
 			ext = "jpg"
+		} else if o.MIME == "image/webp" {
+			ext = "webp"
 		}
 		o.Filename = fmt.Sprintf("%d.%s", i+1, ext)
 		if e = syncFile(filepath.Join(partial, o.Filename), b); e != nil {
@@ -163,7 +204,7 @@ func ReadManifest(root, id, job string) (Manifest, error) {
 	return m, nil
 }
 func Read(dir string, o Output) ([]byte, error) {
-	if o.Index < 1 || o.Index > 4 || (o.Filename != fmt.Sprintf("%d.png", o.Index) && o.Filename != fmt.Sprintf("%d.jpg", o.Index)) {
+	if o.Index < 1 || o.Index > 4 || (o.Filename != fmt.Sprintf("%d.png", o.Index) && o.Filename != fmt.Sprintf("%d.jpg", o.Index) && o.Filename != fmt.Sprintf("%d.webp", o.Index)) {
 		return nil, fmt.Errorf("invalid output path")
 	}
 	p := filepath.Join(dir, o.Filename)

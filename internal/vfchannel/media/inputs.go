@@ -7,7 +7,7 @@ import (
 	"regexp"
 )
 
-var inputName = regexp.MustCompile(`^(image_prompt|source|mask)_[0-9]+\.(png|jpg)$`)
+var inputName = regexp.MustCompile(`^(image_prompt|source|mask)_[0-9]+\.(png|jpg|webp)$`)
 
 func PersistInput(root, id, role string, ordinal int, b []byte) (string, string, error) {
 	if !callID.MatchString(id) || ordinal < 0 || (role != "image_prompt" && role != "source" && role != "mask") {
@@ -20,6 +20,8 @@ func PersistInput(root, id, role string, ordinal int, b []byte) (string, string,
 	ext := "png"
 	if o.MIME == "image/jpeg" {
 		ext = "jpg"
+	} else if o.MIME == "image/webp" {
+		ext = "webp"
 	}
 	name := fmt.Sprintf("%s_%d.%s", role, ordinal, ext)
 	dir := filepath.Join(root, "calls", id, "inputs")

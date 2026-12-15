@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/ehmo/mj/internal/mjapi"
@@ -19,10 +20,12 @@ var ErrWaitTimeout = errors.New("timed out waiting for job")
 
 // ImagineReq is an imagine request.
 type ImagineReq struct {
-	Prompt  string
-	Params  mjapi.Params
-	Mode    mjapi.Mode // default fast
-	Private bool       // stealth (requires can_private)
+	Prompt       string
+	ImagePrompts []string
+	ImageCount   int
+	Params       mjapi.Params
+	Mode         mjapi.Mode // default fast
+	Private      bool       // stealth (requires can_private)
 }
 
 // VideoReq is an image-to-video request.
@@ -43,11 +46,19 @@ func (c *Client) Imagine(ctx context.Context, req ImagineReq) (mjapi.Job, error)
 	if err := c.preflight(ctx, req.Mode, req.Private); err != nil {
 		return mjapi.Job{}, err
 	}
-	prompt := req.Params.BuildPrompt(req.Prompt)
+	basePrompt := strings.TrimSpace(req.Prompt)
+	if len(req.ImagePrompts) > 0 {
+		basePrompt = strings.TrimSpace(strings.Join(req.ImagePrompts, " ") + " " + basePrompt)
+	}
+	prompt := req.Params.BuildPrompt(basePrompt)
 	if prompt == "" {
 		return mjapi.Job{}, fmt.Errorf("imagine: empty prompt")
 	}
-	return c.submitOne(ctx, req.Mode, req.Private, "imagine", map[string]any{"prompt": prompt})
+	imgCount := req.ImageCount
+	if imgCount < len(req.ImagePrompts) {
+		imgCount = len(req.ImagePrompts)
+	}
+	return c.submitOne(ctx, req.Mode, req.Private, "imagine", map[string]any{"prompt": prompt, "_image_prompts_count": imgCount})
 }
 
 // Vary requests a variation of a grid cell.
@@ -152,6 +163,10 @@ func (c *Client) submitOne(ctx context.Context, mode mjapi.Mode, private bool, v
 		"t": verb,
 	}
 	for k, v := range extra {
+		if k == "_image_prompts_count" {
+			env["metadata"].(map[string]any)["imagePrompts"] = v
+			continue
+		}
 		env[k] = v
 	}
 	// Throttle is enforced inside call() at the /api/submit-jobs choke point.

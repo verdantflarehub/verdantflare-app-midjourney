@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"strings"
+
 	"github.com/ehmo/mj/internal/mjapi"
 	"github.com/ehmo/mj/internal/mjclient"
 	"github.com/ehmo/mj/internal/vfchannel/server"
@@ -14,21 +16,28 @@ import (
 type Worker struct{ Client *mjclient.Client }
 
 func (w Worker) Submit(ctx context.Context, r server.Request) (string, int, error) {
-	// Uncaptured edit/upscale wire formats remain closed, never fall back to v7.
-	if r.Capability != "mj.v9.generate" && r.Capability != "mj.v8_2.generate" && r.Capability != "mj.niji_8.generate" {
+	switch r.Capability {
+	case "mj.v9.generate", "mj.v8_2.generate", "mj.v8_2.edit", "mj.niji_8.generate", "mj.niji_8.edit":
+	default:
 		return "", 422, fmt.Errorf("capability not executable")
 	}
 	var p struct {
-		Prompt   string `json:"prompt"`
-		Speed    string `json:"speed"`
-		AR       string `json:"ar"`
-		HD       bool   `json:"hd"`
-		Raw      bool   `json:"raw"`
-		Thinking bool   `json:"thinking"`
-		Seed     *int64 `json:"seed"`
-		Stylize  *int   `json:"stylize"`
-		Chaos    *int   `json:"chaos"`
-		Stealth  bool   `json:"stealth"`
+		Prompt      string `json:"prompt"`
+		Speed       string `json:"speed"`
+		AR          string `json:"ar"`
+		HD          bool   `json:"hd"`
+		Raw         bool   `json:"raw"`
+		Thinking    bool   `json:"thinking"`
+		Seed        *int64 `json:"seed"`
+		Stylize     *int   `json:"stylize"`
+		Weird       *int   `json:"weird"`
+		Chaos       *int   `json:"chaos"`
+		Sref        string `json:"sref"`
+		Sw          *int   `json:"sw"`
+		No          string `json:"no"`
+		Personalize string `json:"personalize"`
+		Mode        string `json:"mode"`
+		Stealth     bool   `json:"stealth"`
 	}
 	b, err := json.Marshal(r.Parameters)
 	if err != nil {
@@ -44,14 +53,65 @@ func (w Worker) Submit(ctx context.Context, r server.Request) (string, int, erro
 	case "midjourney-niji-8":
 		version = "niji 8"
 	}
-	params := mjapi.Params{Version: version, AR: p.AR, HD: p.HD, StyleRaw: p.Raw, Thinking: p.Thinking, Seed: p.Seed, Stylize: p.Stylize, Chaos: p.Chaos}
+	var srefs, negs []string
+	if strings.TrimSpace(p.Sref) != "" {
+		srefs = strings.Fields(p.Sref)
+	}
+	if strings.TrimSpace(p.No) != "" {
+		for _, part := range strings.Split(p.No, ",") {
+			if tok := strings.TrimSpace(part); tok != "" {
+				negs = append(negs, tok)
+			}
+		}
+	}
+	params := mjapi.Params{
+		Version:  version,
+		AR:       p.AR,
+		HD:       p.HD,
+		StyleRaw: p.Raw,
+		Thinking: p.Thinking,
+		Seed:     p.Seed,
+		Stylize:  p.Stylize,
+		Weird:    p.Weird,
+		Chaos:    p.Chaos,
+		Sref:     srefs,
+		Sw:       p.Sw,
+		No:       negs,
+		Profile:  strings.TrimSpace(p.Personalize),
+	}
 	if _, err = params.Validate(); err != nil {
 		return "", 422, err
 	}
+	promptText := p.Prompt
+	var prependURLs []string
 	if len(r.Inputs) > 0 {
-		return "", 422, fmt.Errorf("image prompt wire format not validated")
+		for idx, in := range r.Inputs {
+			ext := "png"
+			if in.MIME == "image/jpeg" {
+				ext = "jpg"
+			} else if in.MIME == "image/webp" {
+				ext = "webp"
+			}
+			u, upErr := w.Client.UploadBytes(ctx, in.Bytes, fmt.Sprintf("ref_%d.%s", idx+1, ext))
+			if upErr != nil {
+				return "", 0, upErr
+			}
+			replaced := false
+			if idx == 0 && strings.Contains(promptText, "@底图") {
+				promptText = strings.ReplaceAll(promptText, "@底图", u)
+				replaced = true
+			}
+			tag := fmt.Sprintf("@图片%d", idx+1)
+			if strings.Contains(promptText, tag) {
+				promptText = strings.ReplaceAll(promptText, tag, u)
+				replaced = true
+			}
+			if !replaced {
+				prependURLs = append(prependURLs, u)
+			}
+		}
 	}
-	job, err := w.Client.Imagine(ctx, mjclient.ImagineReq{Prompt: p.Prompt, Params: params, Mode: mjapi.Mode(p.Speed), Private: p.Stealth})
+	job, err := w.Client.Imagine(ctx, mjclient.ImagineReq{Prompt: promptText, ImagePrompts: prependURLs, ImageCount: len(r.Inputs), Params: params, Mode: mjapi.Mode(p.Speed), Private: p.Stealth})
 	if err != nil {
 		var api *mjclient.APIError
 		if errors.As(err, &api) {

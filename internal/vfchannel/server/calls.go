@@ -29,6 +29,7 @@ type Input struct {
 }
 type Request struct {
 	defaultSpeed bool
+	Source       string         `json:"-"`
 	Organization string         `json:"organization_id"`
 	Project      string         `json:"project_id"`
 	User         string         `json:"user_id"`
@@ -184,11 +185,22 @@ func (s *Service) Submit(ctx context.Context, r Request) (Call, error) {
 		if s.Draining.Load() {
 			return &Error{"channel_unavailable", "draining", "", 503}
 		}
-		if s.Admission == nil {
-			return failure("capability_not_supported", 422)
+		if r.Source == "studio-ui" {
+			if e = validateStudioAdmission(r); e != nil {
+				return e
+			}
+		} else {
+			if s.Admission == nil {
+				return failure("capability_not_supported", 422)
+			}
+			if e = validate(r); e != nil {
+				return e
+			}
 		}
-		if e = validate(r); e != nil {
-			return e
+		if r.Source == "studio-ui" {
+			if e = validate(r); e != nil {
+				return e
+			}
 		}
 		a, e := s.selectAccount(t, r)
 		if e != nil {
@@ -201,14 +213,25 @@ func (s *Service) Submit(ctx context.Context, r Request) (Call, error) {
 			}
 			r.Parameters["speed"] = policy.Speed
 		}
-		if e = s.Admission(t, r); e != nil {
-			return e
+		if r.Source != "studio-ui" {
+			if e = s.Admission(t, r); e != nil {
+				return e
+			}
 		}
 		estimate, upper := "", ""
 		if r.Parameters["speed"] == "relax" {
 			estimate = "0"
 		} else if s.Estimate != nil {
 			estimate, upper = s.Estimate(r)
+		}
+		if r.Source == "studio-ui" && estimate == "" {
+			if upper != "" {
+				estimate = upper
+			} else if r.Parameters["speed"] == "turbo" {
+				estimate = "3.0"
+			} else {
+				estimate = "1.5"
+			}
 		}
 		estimate, e = scheduler.Budget(r.BudgetLimit, r.BudgetUnit, estimate, upper)
 		if e != nil {
@@ -242,7 +265,11 @@ func (s *Service) Submit(ctx context.Context, r Request) (Call, error) {
 		if r.ResubmitOf != "" {
 			resubmit = r.ResubmitOf
 		}
-		_, e = t.Exec(`INSERT INTO calls(call_id,organization_id,idempotency_key,request_hash,domain_task_id,project_id,user_id,account_id,account_pinned,requested_account,capability_id,model_id,speed,state,budget_limit,budget_estimate,params_json,validation_run,resubmit_of,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,'queued',?,?,?,?,?,?)`, id, r.Organization, r.Key, hash, r.Task, r.Project, r.User, a.ID, r.Account != nil, r.Account, r.Capability, r.Model, r.Parameters["speed"], r.BudgetLimit, estimate, string(b), r.Validation, resubmit, store.Stamp())
+		source := r.Source
+		if source == "" {
+			source = "image-mcp"
+		}
+		_, e = t.Exec(`INSERT INTO calls(call_id,organization_id,idempotency_key,request_hash,domain_task_id,project_id,user_id,source,account_id,account_pinned,requested_account,capability_id,model_id,speed,state,budget_limit,budget_estimate,params_json,validation_run,resubmit_of,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,'queued',?,?,?,?,?,?)`, id, r.Organization, r.Key, hash, r.Task, r.Project, r.User, source, a.ID, r.Account != nil, r.Account, r.Capability, r.Model, r.Parameters["speed"], r.BudgetLimit, estimate, string(b), r.Validation, resubmit, store.Stamp())
 		if e != nil {
 			return e
 		}
@@ -267,16 +294,48 @@ func (s *Service) Submit(ctx context.Context, r Request) (Call, error) {
 	})
 	return out, e
 }
+func validateStudioAdmission(r Request) error {
+	if len(r.Inputs) > 4 {
+		return failure("invalid_field", 422)
+	}
+	switch {
+	case r.Model == "midjourney-v9" && r.Capability == "mj.v9.generate":
+		return nil
+	case r.Model == "midjourney-v8.2" && r.Capability == "mj.v8_2.generate":
+		return nil
+	case r.Model == "midjourney-v8.2" && r.Capability == "mj.v8_2.edit":
+		if len(r.Inputs) < 1 {
+			return failure("invalid_field", 422)
+		}
+		return nil
+	case r.Model == "midjourney-niji-8" && r.Capability == "mj.niji_8.generate":
+		return nil
+	case r.Model == "midjourney-niji-8" && r.Capability == "mj.niji_8.edit":
+		if len(r.Inputs) < 1 {
+			return failure("invalid_field", 422)
+		}
+		return nil
+	default:
+		return failure("capability_not_supported", 422)
+	}
+}
+
 func validate(r Request) error {
 	var p struct {
-		AR       string `json:"ar"`
-		HD       bool   `json:"hd"`
-		Raw      bool   `json:"raw"`
-		Thinking bool   `json:"thinking"`
-		Seed     *int64 `json:"seed"`
-		Stylize  *int   `json:"stylize"`
-		Chaos    *int   `json:"chaos"`
-		Stealth  bool   `json:"stealth"`
+		AR          string `json:"ar"`
+		HD          bool   `json:"hd"`
+		Raw         bool   `json:"raw"`
+		Thinking    bool   `json:"thinking"`
+		Seed        *int64 `json:"seed"`
+		Stylize     *int   `json:"stylize"`
+		Weird       *int   `json:"weird"`
+		Chaos       *int   `json:"chaos"`
+		Sref        string `json:"sref"`
+		Sw          *int   `json:"sw"`
+		No          string `json:"no"`
+		Personalize string `json:"personalize"`
+		Mode        string `json:"mode"`
+		Stealth     bool   `json:"stealth"`
 	}
 	b, err := json.Marshal(r.Parameters)
 	if err != nil || json.Unmarshal(b, &p) != nil {
@@ -296,7 +355,44 @@ func validate(r Request) error {
 	if p.Thinking && version != "9" {
 		return failure("unsupported_parameter", 422)
 	}
-	if _, err = (mjapi.Params{Version: version, AR: p.AR, HD: p.HD, StyleRaw: p.Raw, Thinking: p.Thinking, Seed: p.Seed, Stylize: p.Stylize, Chaos: p.Chaos}).Validate(); err != nil {
+	if p.Mode != "" && p.Mode != "generate" && p.Mode != "edit" {
+		return failure("invalid_field", 422)
+	}
+	var srefs []string
+	if strings.TrimSpace(p.Sref) != "" {
+		srefs = strings.Fields(p.Sref)
+		if len(srefs) > 8 {
+			return failure("invalid_field", 422)
+		}
+		for _, tok := range srefs {
+			if strings.HasPrefix(tok, "-") {
+				return failure("unsupported_parameter", 422)
+			}
+		}
+	}
+	var negs []string
+	if strings.TrimSpace(p.No) != "" {
+		if strings.Contains(p.No, "--") {
+			return failure("unsupported_parameter", 422)
+		}
+		for _, part := range strings.Split(p.No, ",") {
+			tok := strings.TrimSpace(part)
+			if tok == "" {
+				continue
+			}
+			if strings.HasPrefix(tok, "-") {
+				return failure("unsupported_parameter", 422)
+			}
+			negs = append(negs, tok)
+		}
+	}
+	profile := strings.TrimSpace(p.Personalize)
+	if profile != "" {
+		if len(profile) > 64 || strings.Contains(profile, "--") || strings.HasPrefix(profile, "-") || strings.ContainsAny(profile, " \t\r\n") {
+			return failure("invalid_field", 422)
+		}
+	}
+	if _, err = (mjapi.Params{Version: version, AR: p.AR, HD: p.HD, StyleRaw: p.Raw, Thinking: p.Thinking, Seed: p.Seed, Stylize: p.Stylize, Weird: p.Weird, Chaos: p.Chaos, Sref: srefs, Sw: p.Sw, No: negs, Profile: profile}).Validate(); err != nil {
 		return failure("invalid_field", 422)
 	}
 	if _, ok := r.Parameters["upscale"]; ok {
@@ -304,7 +400,7 @@ func validate(r Request) error {
 	}
 	for k := range r.Parameters {
 		switch k {
-		case "prompt", "speed", "ar", "hd", "raw", "thinking", "seed", "stylize", "chaos", "stealth":
+		case "prompt", "speed", "ar", "hd", "raw", "thinking", "seed", "stylize", "weird", "chaos", "sref", "sw", "no", "personalize", "mode", "stealth":
 		default:
 			return failure("unsupported_parameter", 422)
 		}

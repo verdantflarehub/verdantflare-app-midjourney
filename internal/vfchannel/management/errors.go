@@ -56,5 +56,5 @@ func (a *API) writeMutationError(w http.ResponseWriter, r *http.Request, err err
 			detail["state_counts"] = counts
 		}
 	}
-	server.JSON(w, 409, map[string]any{"schema_version": 1, "error": detail})
+	server.JSON(w, 409, map[string]any{"schema_version": 1, "code": c.Code, "error": detail})
 }

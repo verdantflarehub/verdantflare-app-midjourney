@@ -1,104 +1,1919 @@
 "use strict";
+
 const ROOT = "#/apps/midjourney/";
 const $ = (id) => document.getElementById(id);
+
+if (Boolean(window.$wujie)) {
+  document.documentElement.dataset.wujie = "1";
+}
+
 const esc = (value) =>
   String(value ?? "").replace(
     /[&<>"']/g,
     (c) =>
-      ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[
-        c
-      ],
+      ({
+        "&": "&amp;",
+        "<": "&lt;",
+        ">": "&gt;",
+        '"': "&quot;",
+        "'": "&#39;",
+      })[c],
   );
+
+const ERROR_TEXT = {
+  INVALID_FIELD: "请求参数校验未通过 (INVALID_FIELD)",
+  UNSUPPORTED_PARAMETER: "当前模型不支持所选参数，请勿在提示词内手写双横线后缀 (UNSUPPORTED_PARAMETER)",
+  CAPABILITY_NOT_SUPPORTED: "当前模型暂不支持该操作模式 (CAPABILITY_NOT_SUPPORTED)",
+  NO_AVAILABLE_ACCOUNT: "暂无可用且已就绪的会员槽位，请在渠道管理检查登录与槽位状态 (NO_AVAILABLE_ACCOUNT)",
+  AUTHORIZATION_REQUIRED: "会员账号尚未完成登录校验，请前往渠道管理打开远程桌面登录 (AUTHORIZATION_REQUIRED)",
+  BROWSER_UNAVAILABLE: "会员浏览器槽位尚未就绪，请稍候或前往渠道管理查看 (BROWSER_UNAVAILABLE)",
+  SPEED_NOT_ALLOWED: "所选会员账号当前不支持该生成速度（如 Relax 资格或 Turbo 策略开关）(SPEED_NOT_ALLOWED)",
+  ACCOUNT_DISABLED: "指定会员账号已停用 (ACCOUNT_DISABLED)",
+  ACCOUNT_NOT_FOUND: "指定会员账号不存在 (ACCOUNT_NOT_FOUND)",
+  ACCOUNT_BUSY: "账号存在未决任务或尚未暂停队列 (ACCOUNT_BUSY)",
+  ACCOUNT_LIMIT: "账号数量已达上限 (ACCOUNT_LIMIT)",
+  SLOT_LIMIT: "活跃浏览器槽位数量已达上限 (SLOT_LIMIT)",
+  SLOT_NOT_RUNNING: "该账号浏览器槽位未在运行 (SLOT_NOT_RUNNING)",
+  DESKTOP_FOCUS_FAILED: "远程桌面窗口聚焦失败 (DESKTOP_FOCUS_FAILED)",
+  PROXY_NOT_ALLOWED: "代理地址不在集群允许白名单内 (PROXY_NOT_ALLOWED)",
+  PROXY_UNAVAILABLE: "代理出口探测不可达 (PROXY_UNAVAILABLE)",
+  RESUME_CHECK_FAILED: "槽位会话只读核验未通过 (RESUME_CHECK_FAILED)",
+  RECONCILE_NOT_ALLOWED: "当前调用状态不支持该对账操作或任务 ID 未核实 (RECONCILE_NOT_ALLOWED)",
+  REVISION_CONFLICT: "状态版本已变更，请刷新后重试 (REVISION_CONFLICT)",
+  IDEMPOTENCY_CONFLICT: "幂等操作冲突，请重试 (IDEMPOTENCY_CONFLICT)",
+  CALL_NOT_FOUND: "未找到对应的调用记录 (CALL_NOT_FOUND)",
+  MEDIA_NOT_FOUND: "图像文件尚未产出或已过期清理 (MEDIA_NOT_FOUND)",
+  INPUT_NOT_FOUND: "暂存参考图已过期，请重新选择图片 (INPUT_NOT_FOUND)",
+  MEDIA_TOO_LARGE: "图像体积超出传输上限 (MEDIA_TOO_LARGE)",
+};
+
+function formatApiError(code) {
+  if (!code) return "请求失败";
+  return ERROR_TEXT[code] || code;
+}
+
 const state = {
+  page: "studio",
+  manageSub: "accounts",
+  detailAccountId: "",
   accounts: [],
+  maxSlots: 4,
+  maxAccounts: 16,
   desktop: {},
   proxies: null,
-  filter: "",
-  edit: null,
-  revision: 0,
+  calls: [],
+  stateCounts: {},
+  worksStatus: "all",
+  manageFilter: "",
+  editAccount: null,
+  reconcileTarget: null,
+  studioMode: "generate",
+  selectedModel: "midjourney-v9",
+  selectedAccount: "",
+  selectedRatio: "16:9",
+  selectedSpeed: "fast",
+  rawOn: true,
+  thinkingOn: true,
+  studioRefs: [],
+  activeTaskId: "",
+  selectedCellIdx: 0,
+  stageView: "quad",
 };
-let renderID = 0;
+
+const mediaCache = new Map();
+const mediaInflight = new Map();
+const mediaQueue = [];
+let activeMediaLoads = 0;
+let renderSerial = 0;
 let currentRoute = "";
+let pollTimer = null;
+
 async function api(path, method = "GET", body) {
   const sdk = window.$wujie?.props?.appSDK;
-  if (sdk) {
-    const response = await sdk.app.request({method, path: "/v1/" + path, ...(body === undefined ? {} : {body})});
-    if (response.status < 200 || response.status >= 300) throw new Error(response.data?.error?.code || "请求失败");
+  if (sdk?.app?.request) {
+    const response = await sdk.app.request({
+      method,
+      path: "/v1/" + path,
+      ...(body === undefined ? {} : { body }),
+    });
+    if (response.status < 200 || response.status >= 300) {
+      const code = response.data?.code || response.data?.error?.code;
+      throw new Error(formatApiError(code));
+    }
     return response.data;
   }
   const response = await fetch("./v1/" + path, {
     method,
     credentials: "same-origin",
-    headers: body ? { "Content-Type": "application/json" } : {},
-    body: body ? JSON.stringify(body) : undefined,
+    headers: body !== undefined ? { "Content-Type": "application/json" } : {},
+    body: body !== undefined ? JSON.stringify(body) : undefined,
   });
-  const data = await response.json();
-  if (!response.ok) throw new Error(data.error?.code || "请求失败");
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const code = data?.code || data?.error?.code;
+    throw new Error(formatApiError(code));
+  }
   return data;
 }
+
 const mutation = (revision, fields = {}) => ({
   ...fields,
   expected_revision: revision,
   operation_id: crypto.randomUUID(),
 });
+
 function notice(text) {
-  $("notice").textContent = text;
+  const el = $("notice");
+  if (el) el.textContent = text || "";
 }
-function button(text, action, style = "") {
-  const node = document.createElement("button");
-  node.className = "btn " + style;
-  node.textContent = text;
-  node.onclick = async () => {
-    node.disabled = true;
-    try {
-      await action();
-    } catch (e) {
-      notice(e.message);
-    } finally {
-      node.disabled = false;
+
+function fetchRecords(kind, payload) {
+  return api(kind + "/search", "POST", payload);
+}
+
+function mediaKey(callId, kind, idx, thumb) {
+  return `${callId}:${kind}:${idx}:${thumb ? "1" : "0"}`;
+}
+
+function pumpMediaQueue() {
+  while (activeMediaLoads < 4 && mediaQueue.length > 0) {
+    const job = mediaQueue.shift();
+    activeMediaLoads++;
+    api("calls/media", "POST", {
+      call_id: job.callId,
+      kind: job.kind,
+      idx: job.idx,
+      thumb: job.thumb,
+    })
+      .then((res) => {
+        if (res?.data_url) {
+          mediaCache.set(job.key, res.data_url);
+        }
+        job.resolve(res?.data_url || "");
+      })
+      .catch(() => {
+        job.resolve("");
+      })
+      .finally(() => {
+        activeMediaLoads--;
+        mediaInflight.delete(job.key);
+        pumpMediaQueue();
+      });
+  }
+}
+
+function loadMedia(callId, kind, idx, thumb = true) {
+  const key = mediaKey(callId, kind, idx, thumb);
+  if (mediaCache.has(key)) {
+    return Promise.resolve(mediaCache.get(key));
+  }
+  if (mediaInflight.has(key)) {
+    return mediaInflight.get(key);
+  }
+  const promise = new Promise((resolve) => {
+    mediaQueue.push({ key, callId, kind, idx, thumb, resolve });
+    pumpMediaQueue();
+  });
+  mediaInflight.set(key, promise);
+  return promise;
+}
+
+function hydrateLazyImages(root) {
+  if (!root) return;
+  const imgs = root.querySelectorAll("img[data-media-call]");
+  imgs.forEach((img) => {
+    const callId = img.dataset.mediaCall;
+    const kind = img.dataset.mediaKind || "output";
+    const idx = Number(img.dataset.mediaIdx || "1");
+    const thumb = img.dataset.mediaThumb !== "0";
+    const cached = mediaCache.get(mediaKey(callId, kind, idx, thumb));
+    if (cached) {
+      if (img.getAttribute("src") !== cached) img.src = cached;
+      return;
     }
-  };
-  return node;
+    loadMedia(callId, kind, idx, thumb).then((url) => {
+      if (url && img.isConnected) {
+        img.src = url;
+      }
+    });
+  });
 }
-function bind(target, action) {
-  const resolve = () => (typeof target === "string" ? $(target) : target);
-  resolve().onclick = async () => {
-    const node = resolve();
-    if (node) node.disabled = true;
-    try {
-      await action();
-    } catch (e) {
-      notice(e.message);
-    } finally {
-      const current = resolve();
-      if (current) current.disabled = false;
+
+function shortModel(modelId) {
+  if (modelId === "midjourney-v9") return "v9";
+  if (modelId === "midjourney-v8.2") return "v8.2";
+  if (modelId === "midjourney-niji-8") return "Niji 8";
+  return modelId || "v9";
+}
+
+function fullModelName(modelId) {
+  if (modelId === "midjourney-v9") return "Midjourney v9";
+  if (modelId === "midjourney-v8.2") return "Midjourney v8.2";
+  if (modelId === "midjourney-niji-8") return "Midjourney Niji 8";
+  return modelId || "Midjourney v9";
+}
+
+function speedDisplay(speed) {
+  const s = String(speed || "fast").toLowerCase();
+  if (s === "relax") return "Relax";
+  if (s === "turbo") return "Turbo";
+  return "Fast";
+}
+
+function formatTime(iso) {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return String(iso).slice(0, 16);
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function callStatusBadge(item) {
+  const st = item?.call?.state || "";
+  const outLen = item?.call?.outputs?.length || 0;
+  if (st === "succeeded") {
+    return { text: outLen === 4 ? "已出 4 图" : "已出图", cls: "ok" };
+  }
+  if (st === "queued") return { text: "排队中", cls: "warn" };
+  if (st === "submitting" || st === "running") return { text: "生成中", cls: "warn" };
+  if (st === "acceptance_unknown") return { text: "待核对", cls: "warn" };
+  return { text: "失败", cls: "err" };
+}
+
+function isRunningState(st) {
+  return st === "queued" || st === "submitting" || st === "running" || st === "acceptance_unknown";
+}
+
+function activeTask() {
+  if (!state.calls.length) return null;
+  if (state.activeTaskId) {
+    const found = state.calls.find((x) => x.call.call_id === state.activeTaskId);
+    if (found) return found;
+  }
+  return state.calls[0];
+}
+
+function updateBreadcrumb() {
+  const crumb = $("headerBreadcrumb");
+  if (!crumb) return;
+  if (state.page === "works") {
+    crumb.textContent = "Midjourney / 我的作品";
+  } else if (state.page === "studio") {
+    crumb.textContent = "Midjourney / 创建与编辑";
+  } else if (state.detailAccountId) {
+    const acct = state.accounts.find((a) => a.account_id === state.detailAccountId);
+    const label = acct ? acct.label : state.detailAccountId;
+    crumb.innerHTML = `<button type="button" class="crumb-link" data-back-manage="1">Midjourney / 渠道管理</button> / ${esc(label)}`;
+  } else {
+    crumb.textContent = "Midjourney / 渠道管理";
+  }
+}
+
+function syncPageContainers() {
+  $("pageWorks").hidden = state.page !== "works";
+  $("pageStudio").hidden = state.page !== "studio";
+  $("pageManage").hidden = state.page !== "manage";
+  $("navWorks").classList.toggle("active", state.page === "works");
+  $("navStudio").classList.toggle("active", state.page === "studio");
+  $("navManage").classList.toggle("active", state.page === "manage");
+  document.documentElement.dataset.studioActive = state.page === "studio" ? "1" : "0";
+  updateBreadcrumb();
+  syncHeight();
+}
+
+function populateAccountSelects() {
+  const worksSel = $("worksAcctFilter");
+  if (worksSel) {
+    const prev = worksSel.value || "all";
+    worksSel.innerHTML =
+      `<option value="all">全部会员号</option>` +
+      state.accounts
+        .map(
+          (a) =>
+            `<option value="${esc(a.account_id)}" ${a.account_id === prev ? "selected" : ""}>${esc(a.label)}</option>`,
+        )
+        .join("");
+  }
+  const studioSel = $("accountSelect");
+  if (studioSel) {
+    const enabledCount = state.accounts.filter((a) => a.enabled && !a.pause_reason).length;
+    const prev = state.selectedAccount;
+    const activeAccounts = state.accounts.filter((a) => a.enabled);
+    studioSel.innerHTML =
+      `<option value="">自动选号 (${enabledCount}/${state.maxSlots} 就绪)</option>` +
+      activeAccounts
+        .map(
+          (a) =>
+            `<option value="${esc(a.account_id)}" ${a.account_id === prev ? "selected" : ""}>${esc(a.label)}</option>`,
+        )
+        .join("");
+    if (prev && !activeAccounts.some((a) => a.account_id === prev)) {
+      state.selectedAccount = "";
+      studioSel.value = "";
     }
+  }
+}
+
+/* ==================== PAGE 1: 我的作品 ==================== */
+function renderWorks() {
+  const succeededTotal = state.calls.filter((x) => x.call.state === "succeeded").length;
+  const runningTotal = state.calls.filter((x) => isRunningState(x.call.state)).length;
+  const failedTotal = state.calls.filter(
+    (x) => x.call.state === "failed" || x.call.state === "cancelled",
+  ).length;
+
+  $("worksCountBadge").textContent = String(succeededTotal);
+
+  const chipLabels = {
+    all: `全部 ${state.calls.length}`,
+    succeeded: `已出图 ${succeededTotal}`,
+    running: `进行中 ${runningTotal}`,
+    failed: `失败 ${failedTotal}`,
   };
+  document.querySelectorAll("#statusChipBar .status-chip").forEach((btn) => {
+    const st = btn.dataset.st;
+    btn.textContent = chipLabels[st] || st;
+    btn.classList.toggle("active", st === state.worksStatus);
+  });
+
+  const mf = $("worksModelFilter")?.value || "all";
+  const modeF = $("worksModeFilter")?.value || "all";
+  const af = $("worksAcctFilter")?.value || "all";
+  const q = ($("worksSearch")?.value || "").trim().toLowerCase();
+
+  const filtered = state.calls.filter((item) => {
+    const st = item.call.state;
+    if (state.worksStatus === "succeeded" && st !== "succeeded") return false;
+    if (state.worksStatus === "running" && !isRunningState(st)) return false;
+    if (state.worksStatus === "failed" && st !== "failed" && st !== "cancelled") return false;
+    if (mf !== "all" && item.model_id !== mf) return false;
+    const itemMode = item.params?.mode || "generate";
+    if (modeF !== "all" && itemMode !== modeF) return false;
+    if (af !== "all" && item.account_id !== af) return false;
+    if (q) {
+      const hay = `${item.call.call_id} ${item.prompt || ""} ${item.account_label || ""}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+
+  const grid = $("worksGrid");
+  if (!filtered.length) {
+    grid.innerHTML = `<div class="works-empty">暂无匹配的图像作品，可点击右上角「+ 创建 / 编辑图像」提交创作任务</div>`;
+    return;
+  }
+
+  grid.innerHTML = filtered
+    .map((item) => {
+      const callId = item.call.call_id;
+      const badge = callStatusBadge(item);
+      const ar = item.params?.aspect_ratio || "1:1";
+      const outLen = item.call.outputs?.length || 0;
+      const hasThumb = item.call.state === "succeeded" && outLen > 0;
+      const cached = hasThumb ? mediaCache.get(mediaKey(callId, "output", 1, true)) : "";
+      const quadTag = outLen === 4 ? " · 4 候选" : "";
+      const sourceLabel = item.params?.source === "studio-ui" ? "工作台" : "MCP";
+      const promptSummary = item.prompt || "（提示词已过保留期）";
+      return `<article class="gallery-card" data-open-call="${esc(callId)}">
+        <div class="card-thumb">
+          ${
+            hasThumb
+              ? `<img ${cached ? `src="${esc(cached)}"` : ""} data-media-call="${esc(callId)}" data-media-kind="output" data-media-idx="1" data-media-thumb="1" alt="${esc(promptSummary)}" />`
+              : `<div class="thumb-placeholder">${esc(badge.text)}</div>`
+          }
+          <span class="pill-overlay pill-status ${badge.cls}">${esc(badge.text)}</span>
+          <span class="pill-overlay pill-model num">${esc(shortModel(item.model_id))} · ${esc(ar)}${esc(quadTag)}</span>
+          <span class="pill-overlay pill-acct">${esc(item.account_label)} · ${esc(sourceLabel)}</span>
+          ${
+            hasThumb
+              ? `<button type="button" class="card-hover-edit" data-edit-call="${esc(callId)}">✎ 编辑此图</button>`
+              : ""
+          }
+        </div>
+        <div class="card-body">
+          <div class="card-prompt">${esc(promptSummary)}</div>
+          <div class="card-foot num">
+            <span>${esc(callId)}</span>
+            <span>${esc(formatTime(item.created_at))}</span>
+          </div>
+        </div>
+      </article>`;
+    })
+    .join("");
+
+  hydrateLazyImages(grid);
 }
-function status(a) {
-  return !a.enabled ? "已停用" : a.pause_reason || a.slot_state;
+
+/* ==================== PAGE 2: 创建与编辑 ==================== */
+function syncRailUI() {
+  const isEdit = state.studioMode === "edit";
+  $("modeCreateBtn").classList.toggle("active", !isEdit);
+  $("modeEditBtn").classList.toggle("active", isEdit);
+
+  const sel = $("modelSelect");
+  const optV9 = sel.querySelector('option[value="midjourney-v9"]');
+  if (isEdit) {
+    optV9.disabled = true;
+    optV9.textContent = "Midjourney v9（官方暂无原生 Edit）";
+    if (state.selectedModel === "midjourney-v9") {
+      state.selectedModel = "midjourney-v8.2";
+    }
+  } else {
+    optV9.disabled = false;
+    optV9.textContent = "Midjourney v9";
+  }
+  sel.value = state.selectedModel;
+
+  const isV9 = state.selectedModel === "midjourney-v9";
+  $("pillThinking").hidden = !isV9;
+  $("pillThinking").classList.toggle("on", isV9 && state.thinkingOn);
+  $("pillRaw").classList.toggle("on", state.rawOn);
+  $("ratioLabel").textContent = state.selectedRatio;
+  $("speedLabel").textContent = speedDisplay(state.selectedSpeed);
+
+  document.querySelectorAll("#popRatio .ratio-mini").forEach((b) => {
+    b.classList.toggle("active", b.dataset.ratio === state.selectedRatio);
+  });
+  document.querySelectorAll("#popSpeed .ratio-mini").forEach((b) => {
+    b.classList.toggle("active", b.dataset.speed === state.selectedSpeed);
+  });
+
+  $("bannerTitle").textContent = `${fullModelName(state.selectedModel)} · 会员直连`;
+  $("bannerDesc").textContent = isEdit
+    ? "支持 1–4 张参考图同构图指令精修与材质光影替换，自动锁定当前会员槽位"
+    : "原生 4 候选并发成片，支持长段落场景叙事、Raw 摄影质感与深度推理自检";
+  $("refTitle").textContent = isEdit
+    ? `编辑参考图 (${state.studioRefs.length}/4)`
+    : `参考垫图 (${state.studioRefs.length}/4 · 可选)`;
+  $("promptTitle").textContent = isEdit ? "编辑指令" : "提示词";
+  $("submitBtn").textContent = isEdit ? "生成 4 候选编辑图像" : "生成 4 候选图像";
+  $("clearRefsBtn").hidden = state.studioRefs.length === 0;
+
+  const tiles = [];
+  if (state.studioRefs.length < 4) {
+    tiles.push(
+      `<button type="button" class="ref-tile add-tile" id="tileAddBtn" title="上传或从作品选入参考图">＋</button>`,
+    );
+  }
+  state.studioRefs.forEach((ref, i) => {
+    const tag = isEdit && i === 0 ? "@底图" : `@图片${i + 1}`;
+    const imgAttrs = ref.preview
+      ? `src="${esc(ref.preview)}"`
+      : ref.mediaCallId
+        ? `data-media-call="${esc(ref.mediaCallId)}" data-media-kind="${esc(ref.mediaKind || "output")}" data-media-idx="${esc(ref.mediaIdx ?? 1)}" data-media-thumb="1"`
+        : "";
+    tiles.push(`<div class="ref-tile">
+      <img ${imgAttrs} alt="${esc(tag)}" />
+      <span class="ref-tag-badge">${esc(tag)}</span>
+      <button type="button" class="ref-del" data-del-ref="${i}" title="移除">×</button>
+    </div>`);
+  });
+  const refTiles = $("refTiles");
+  refTiles.innerHTML = tiles.join("");
+  hydrateLazyImages(refTiles);
+
+  $("mentionChips").innerHTML = state.studioRefs
+    .map((_, i) => {
+      const tag = isEdit && i === 0 ? "@底图" : `@图片${i + 1}`;
+      return `<button type="button" class="mention-chip" data-mention="${esc(tag)}">+ ${esc(tag)}</button>`;
+    })
+    .join("");
+
+  const completedWorks = state.calls.filter(
+    (x) => x.call.state === "succeeded" && (x.call.outputs?.length || 0) > 0,
+  );
+  const drawerGrid = $("historyDrawerGrid");
+  if (!completedWorks.length) {
+    drawerGrid.innerHTML = `<div class="drawer-hint">暂无可选作品</div>`;
+  } else {
+    drawerGrid.innerHTML = completedWorks
+      .slice(0, 24)
+      .map((item) => {
+        const cid = item.call.call_id;
+        const cached = mediaCache.get(mediaKey(cid, "output", 1, true));
+        return `<div class="hist-pick" data-pick-call="${esc(cid)}" title="${esc(cid)}">
+          <img ${cached ? `src="${esc(cached)}"` : ""} data-media-call="${esc(cid)}" data-media-kind="output" data-media-idx="1" data-media-thumb="1" alt="${esc(cid)}" />
+        </div>`;
+      })
+      .join("");
+    hydrateLazyImages(drawerGrid);
+  }
+
+  const pVal = $("promptInput").value || "";
+  $("promptCount").textContent = `${pVal.length} / 16000`;
 }
-function facts(a) {
-  return `<div class="facts"><div class="fact"><small>套餐与资格</small><strong>${esc(a.cached.plan_type || "待刷新")}</strong><span class="sub">Relax ${a.cached.can_relax ? "可用" : "不可用"}</span></div><div class="fact"><small>今日提交</small><strong>${esc(a.today_count)}</strong></div><div class="fact"><small>未决任务</small><strong>${a.counts_unavailable ? "暂不可用" : esc(a.pending_count)}</strong><span class="sub">排队 ${esc(a.state_counts.queued)} · 受理不明 ${esc(a.state_counts.acceptance_unknown)}</span></div></div>`;
+
+function renderStage() {
+  const t = activeTask();
+  const quadBox = $("quadBox");
+  const singleImg = $("singleStageImg");
+  const emptyBox = $("stageEmptyState");
+  const filmstrip = $("filmstrip");
+
+  $("selCellNum").textContent = String(state.selectedCellIdx + 1);
+  $("editCellNum").textContent = String(state.selectedCellIdx + 1);
+  $("viewQuadBtn").classList.toggle("active", state.stageView === "quad");
+  $("viewSingleBtn").classList.toggle("active", state.stageView === "single");
+
+  filmstrip.innerHTML = state.calls
+    .slice(0, 16)
+    .map((item) => {
+      const cid = item.call.call_id;
+      const isCurrent = t && cid === t.call.call_id;
+      const hasOut = item.call.state === "succeeded" && (item.call.outputs?.length || 0) > 0;
+      const cached = hasOut ? mediaCache.get(mediaKey(cid, "output", 1, true)) : "";
+      const badge = callStatusBadge(item);
+      return `<div class="film-thumb ${isCurrent ? "active" : ""}" data-film-call="${esc(cid)}" title="${esc(cid)}">
+        ${
+          hasOut
+            ? `<img ${cached ? `src="${esc(cached)}"` : ""} data-media-call="${esc(cid)}" data-media-kind="output" data-media-idx="1" data-media-thumb="1" alt="${esc(cid)}" />`
+            : `<span>${esc(badge.text)}</span>`
+        }
+      </div>`;
+    })
+    .join("");
+  hydrateLazyImages(filmstrip);
+
+  if (!t) {
+    $("stageMeta").textContent = "等待选择或提交创作任务";
+    $("editCurrentCellBtn").disabled = true;
+    $("downloadCellBtn").disabled = true;
+    quadBox.hidden = true;
+    singleImg.hidden = true;
+    emptyBox.hidden = false;
+    emptyBox.innerHTML = `<div class="stage-empty-title">准备就绪</div><div class="stage-empty-sub">在左侧配置模型与提示词后点击生成，产出的 4 宫格候选将在此处居中呈现</div>`;
+    return;
+  }
+
+  const ar = t.params?.aspect_ratio || "1:1";
+  const sp = speedDisplay(t.speed);
+  const rawPart = t.params?.raw ? " · Raw" : "";
+  const thinkPart = t.params?.thinking ? " · Thinking" : "";
+  $("stageMeta").textContent = `${fullModelName(t.model_id)} · ${ar} · ${sp}${rawPart}${thinkPart} · ${t.account_label} · ${t.call.call_id}`;
+
+  const outCount = t.call.outputs?.length || 0;
+  if (t.call.state !== "succeeded" || outCount === 0) {
+    $("editCurrentCellBtn").disabled = true;
+    $("downloadCellBtn").disabled = true;
+    quadBox.hidden = true;
+    singleImg.hidden = true;
+    emptyBox.hidden = false;
+    const badge = callStatusBadge(t);
+    const sub = isRunningState(t.call.state)
+      ? "任务已入队并由对应会员槽位执行，舞台每 3 秒自动刷新进度…"
+      : `任务未产出图像（原因：${t.call.reason_code || t.call.state}）`;
+    emptyBox.innerHTML = `<div class="stage-empty-title">${esc(badge.text)} · ${esc(t.call.call_id)}</div><div class="stage-empty-sub">${esc(sub)}</div>`;
+    return;
+  }
+
+  if (state.selectedCellIdx >= outCount) {
+    state.selectedCellIdx = 0;
+  }
+  $("selCellNum").textContent = String(state.selectedCellIdx + 1);
+  $("editCellNum").textContent = String(state.selectedCellIdx + 1);
+  $("editCurrentCellBtn").disabled = false;
+  $("downloadCellBtn").disabled = false;
+  emptyBox.hidden = true;
+
+  const cid = t.call.call_id;
+  if (state.stageView === "quad") {
+    singleImg.hidden = true;
+    quadBox.hidden = false;
+    const indices = [1, 2, 3, 4].slice(0, outCount);
+    quadBox.innerHTML = indices
+      .map((cellNum, i) => {
+        const cachedFull = mediaCache.get(mediaKey(cid, "output", cellNum, false));
+        const cachedThumb = mediaCache.get(mediaKey(cid, "output", cellNum, true));
+        const src = cachedFull || cachedThumb || "";
+        return `<div class="quad-cell ${i === state.selectedCellIdx ? "active" : ""}" data-cell-idx="${i}">
+          <img ${src ? `src="${esc(src)}"` : ""} data-media-call="${esc(cid)}" data-media-kind="output" data-media-idx="${cellNum}" data-media-thumb="1" alt="候选 #${cellNum}" />
+          <span class="quad-idx num">#${cellNum}</span>
+        </div>`;
+      })
+      .join("");
+    hydrateLazyImages(quadBox);
+  } else {
+    quadBox.hidden = true;
+    singleImg.hidden = false;
+    const cellNum = state.selectedCellIdx + 1;
+    const cachedFull = mediaCache.get(mediaKey(cid, "output", cellNum, false));
+    const cachedThumb = mediaCache.get(mediaKey(cid, "output", cellNum, true));
+    if (cachedFull) {
+      singleImg.src = cachedFull;
+    } else {
+      if (cachedThumb) singleImg.src = cachedThumb;
+      loadMedia(cid, "output", cellNum, false).then((fullUrl) => {
+        const cur = activeTask();
+        if (fullUrl && cur && cur.call.call_id === cid && state.selectedCellIdx + 1 === cellNum) {
+          singleImg.src = fullUrl;
+        }
+      });
+    }
+  }
 }
-function dialog(account = null) {
-  state.edit = account;
-  $("dlg-title").textContent = account ? "编辑账号" : "新增 Midjourney 账号";
+
+function hydrateFromTask(item) {
+  if (!item) return;
+  state.activeTaskId = item.call.call_id;
+  state.selectedCellIdx = 0;
+  const p = item.params || {};
+  state.studioMode = p.mode === "edit" ? "edit" : "generate";
+  state.selectedModel = item.model_id || "midjourney-v9";
+  if (state.studioMode === "edit" && state.selectedModel === "midjourney-v9") {
+    state.selectedModel = "midjourney-v8.2";
+  }
+  state.selectedRatio = p.aspect_ratio || "1:1";
+  state.selectedSpeed = String(item.speed || p.speed || "fast").toLowerCase();
+  state.rawOn = Boolean(p.raw);
+  state.thinkingOn = Boolean(p.thinking);
+  if (item.account_id && state.accounts.some((a) => a.account_id === item.account_id && a.enabled)) {
+    state.selectedAccount = item.account_id;
+    $("accountSelect").value = item.account_id;
+  }
+  $("promptInput").value = item.prompt || "";
+  $("stylizeInput").value = p.stylize ?? 150;
+  $("weirdInput").value = p.weird ?? 0;
+  $("chaosInput").value = p.chaos ?? 0;
+  $("srefInput").value = p.sref ?? "";
+  $("swInput").value = p.sw ?? 100;
+  $("negInput").value = p.no ?? "";
+  $("pInput").value = p.personalize ?? "";
+
+  const inputs = Array.isArray(item.inputs) ? item.inputs : [];
+  state.studioRefs = inputs.slice(0, 4).map((inp) => ({
+    type: "call_input",
+    mediaCallId: item.call.call_id,
+    mediaKind: "input",
+    mediaIdx: inp.ordinal,
+    preview: mediaCache.get(mediaKey(item.call.call_id, "input", inp.ordinal, true)) || "",
+  }));
+
+  syncRailUI();
+  renderStage();
+}
+
+async function fileToCompressedDataURL(file) {
+  const bitmapUrl = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error("图片解码失败"));
+      el.src = bitmapUrl;
+    });
+    const edges = [2048, 1536, 1152];
+    const qualities = [0.86, 0.72, 0.58, 0.45];
+    const canvas = document.createElement("canvas");
+    const ctx = canvas.getContext("2d");
+    for (const maxEdge of edges) {
+      let w = img.naturalWidth || img.width;
+      let h = img.naturalHeight || img.height;
+      if (w > maxEdge || h > maxEdge) {
+        if (w >= h) {
+          h = Math.max(1, Math.round((h * maxEdge) / w));
+          w = maxEdge;
+        } else {
+          w = Math.max(1, Math.round((w * maxEdge) / h));
+          h = maxEdge;
+        }
+      }
+      canvas.width = w;
+      canvas.height = h;
+      ctx.fillStyle = "#111613";
+      ctx.fillRect(0, 0, w, h);
+      ctx.drawImage(img, 0, 0, w, h);
+      for (const q of qualities) {
+        const dataUrl = canvas.toDataURL("image/jpeg", q);
+        const comma = dataUrl.indexOf(",");
+        const approxBytes = Math.ceil(((dataUrl.length - (comma + 1)) * 3) / 4);
+        if (approxBytes <= 650 * 1024) {
+          return dataUrl;
+        }
+      }
+    }
+    return canvas.toDataURL("image/jpeg", 0.4);
+  } finally {
+    URL.revokeObjectURL(bitmapUrl);
+  }
+}
+
+async function stageLocalFiles(fileList) {
+  const files = Array.from(fileList || []).filter((f) => f && f.type && f.type.startsWith("image/"));
+  if (!files.length) return;
+  const slotsLeft = 4 - state.studioRefs.length;
+  if (slotsLeft <= 0) {
+    notice("最多支持添加 4 张参考图");
+    return;
+  }
+  notice("正在压缩并上传参考图…");
+  try {
+    for (const file of files.slice(0, slotsLeft)) {
+      const dataUrl = await fileToCompressedDataURL(file);
+      const res = await api("calls/inputs", "POST", { data_url: dataUrl });
+      if (state.studioRefs.length < 4) {
+        state.studioRefs.push({
+          type: "staged",
+          inputId: res.input_id,
+          preview: dataUrl,
+        });
+      }
+    }
+    notice("");
+    syncRailUI();
+  } catch (e) {
+    notice(e.message);
+  }
+}
+
+async function resolveInputRefForSubmit(ref) {
+  if (ref.type === "staged" && ref.inputId) {
+    return { input_id: ref.inputId };
+  }
+  if (ref.type === "work" && ref.sourceCallId) {
+    return { source_call_id: ref.sourceCallId, output_idx: ref.outputIdx || 1 };
+  }
+  if (ref.type === "call_input" && ref.mediaCallId) {
+    const dataUrl = await loadMedia(ref.mediaCallId, "input", ref.mediaIdx || 0, false);
+    if (!dataUrl) throw new Error("历史垫图无法读取，请重新上传参考图");
+    const staged = await api("calls/inputs", "POST", { data_url: dataUrl });
+    ref.type = "staged";
+    ref.inputId = staged.input_id;
+    ref.preview = dataUrl;
+    return { input_id: staged.input_id };
+  }
+  throw new Error("无效的参考图项");
+}
+
+async function submitStudioTask() {
+  const btn = $("submitBtn");
+  const prompt = ($("promptInput").value || "").trim();
+  if (!prompt) {
+    notice("请输入画面提示词或编辑指令");
+    $("promptInput").focus();
+    return;
+  }
+  if (prompt.includes("--")) {
+    notice("请勿在提示词中手写 -- 参数后缀，请通过下方胶囊与「更多」面板设置");
+    return;
+  }
+  if (state.studioMode === "edit" && state.studioRefs.length < 1) {
+    notice("编辑图像模式需要至少添加 1 张参考底图");
+    return;
+  }
+  btn.disabled = true;
+  notice("正在提交创作任务…");
+  try {
+    const inputs = [];
+    for (const ref of state.studioRefs) {
+      inputs.push(await resolveInputRefForSubmit(ref));
+    }
+    const stylize = Number($("stylizeInput").value || 0);
+    const weird = Number($("weirdInput").value || 0);
+    const chaos = Number($("chaosInput").value || 0);
+    const sref = ($("srefInput").value || "").trim();
+    const sw = Number($("swInput").value || 100);
+    const no = ($("negInput").value || "").trim();
+    const personalize = ($("pInput").value || "").trim();
+
+    const params = {
+      aspect_ratio: state.selectedRatio,
+      speed: state.selectedSpeed,
+      raw: state.rawOn,
+      thinking: state.selectedModel === "midjourney-v9" && state.thinkingOn,
+      stylize,
+    };
+    if (weird > 0) params.weird = weird;
+    if (chaos > 0) params.chaos = chaos;
+    if (sref) {
+      params.sref = sref;
+      params.sw = sw;
+    }
+    if (no) params.no = no;
+    if (personalize) params.personalize = personalize;
+
+    const res = await api("calls/submit", "POST", {
+      operation_id: crypto.randomUUID(),
+      account_id: $("accountSelect").value || "",
+      model_id: state.selectedModel,
+      mode: state.studioMode,
+      prompt,
+      params,
+      inputs,
+    });
+    if (res?.call?.call_id) {
+      state.activeTaskId = res.call.call_id;
+      state.selectedCellIdx = 0;
+      state.stageView = "quad";
+    }
+    await refreshCallsOnly();
+    notice("任务已提交入队");
+    ensurePolling();
+  } catch (e) {
+    notice(e.message);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function downloadSelectedCandidate() {
+  const t = activeTask();
+  if (!t || t.call.state !== "succeeded" || !(t.call.outputs?.length > 0)) return;
+  const idx = state.selectedCellIdx + 1;
+  const btn = $("downloadCellBtn");
+  btn.disabled = true;
+  try {
+    const fullUrl = await loadMedia(t.call.call_id, "output", idx, false);
+    if (!fullUrl) throw new Error("原图读取失败");
+    const ext = fullUrl.startsWith("data:image/png") ? "png" : "jpg";
+    const a = document.createElement("a");
+    a.href = fullUrl;
+    a.download = `${t.call.call_id}-${idx}.${ext}`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  } catch (e) {
+    notice(e.message);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+/* ==================== PAGE 3: 渠道管理 ==================== */
+function accountStatusText(a) {
+  if (!a.enabled) return "已停用";
+  if (a.pause_reason) return a.pause_reason;
+  if (a.slot_state === "ready") return "槽位就绪";
+  return a.slot_state || "stopped";
+}
+
+function accountStatusClass(a) {
+  if (!a.enabled) return "";
+  if (a.pause_reason) return "warn";
+  if (a.slot_state === "ready") return "ok";
+  return "";
+}
+
+function openAccountDialog(account = null) {
+  state.editAccount = account;
+  $("dlg-title").textContent = account ? "编辑会员账号" : "新增 Midjourney 会员账号";
   $("f-label").value = account?.label || "";
   $("f-priority").value = account?.priority || 100;
   $("f-proxy").value = account?.proxy_url || "";
-  $("f-proxy").disabled = !!account;
-  $("f-enabled").value = String(account?.enabled ?? false);
+  $("f-proxy").disabled = Boolean(account);
+  $("f-enabled").value = String(account?.enabled ?? true);
   $("dialog-error").textContent = "";
   $("acct-dialog").showModal();
 }
+
+async function accountAction(a, route, fields, method = "POST") {
+  await api(
+    "accounts/" + encodeURIComponent(a.account_id) + "/" + route,
+    method,
+    mutation(a.revision, fields),
+  );
+  await render();
+}
+
+async function openDesktopWindow(focusAccount = null, pauseQueue = true) {
+  const popup = window.open("about:blank", "_blank");
+  try {
+    if (focusAccount) {
+      await api(
+        "accounts/" + encodeURIComponent(focusAccount.account_id) + "/desktop/focus",
+        "POST",
+        mutation(focusAccount.revision, { pause_queue: pauseQueue }),
+      );
+    } else if (!state.desktop.open) {
+      await api("desktop/open", "POST", mutation(state.desktop.revision || 1));
+    }
+    if (popup && !popup.closed) {
+      popup.opener = null;
+      popup.location.href = "/apps/midjourney/desktop/";
+    } else {
+      window.open("/apps/midjourney/desktop/", "_blank", "noopener");
+    }
+    await render();
+  } catch (e) {
+    if (popup && !popup.closed) popup.close();
+    throw e;
+  }
+}
+
+function renderDesktopBanner() {
+  const enabledSlots = state.accounts.filter((a) => a.enabled).length;
+  const focusId = state.desktop.focus_account_id || "";
+  const focusAcct = state.accounts.find((a) => a.account_id === focusId);
+  const focusLabel = focusAcct ? focusAcct.label : focusId || "未聚焦";
+  const isOpen = Boolean(state.desktop.open);
+  return `<div class="desktop-banner ${isOpen ? "" : "closed"}">
+    <div>
+      <strong>${isOpen ? "KasmVNC 远程浏览器桌面已开启" : "KasmVNC 远程浏览器桌面已就绪"}</strong>
+      <span class="desktop-meta">活跃槽位 <span class="num">${enabledSlots} / ${esc(state.maxSlots)}</span> · 当前聚焦：${esc(focusLabel)}</span>
+    </div>
+    <div class="bar-group">
+      <button type="button" class="btn" id="btnOpenDesktopGlobal">${isOpen ? "打开远程桌面窗口" : "开启并打开远程桌面"}</button>
+      ${isOpen ? `<button type="button" class="btn" id="btnCloseDesktopGlobal">关闭远程桌面</button>` : ""}
+      <button type="button" class="btn primary" id="btnCreateAccount">+ 新增会员账号</button>
+    </div>
+  </div>`;
+}
+
+function bindDesktopBannerEvents() {
+  const openBtn = $("btnOpenDesktopGlobal");
+  if (openBtn) {
+    openBtn.onclick = async () => {
+      openBtn.disabled = true;
+      try {
+        await openDesktopWindow(null, false);
+      } catch (e) {
+        notice(e.message);
+      } finally {
+        openBtn.disabled = false;
+      }
+    };
+  }
+  const closeBtn = $("btnCloseDesktopGlobal");
+  if (closeBtn) {
+    closeBtn.onclick = async () => {
+      closeBtn.disabled = true;
+      try {
+        await api("desktop/close", "POST", mutation(state.desktop.revision));
+        await render();
+      } catch (e) {
+        notice(e.message);
+      } finally {
+        closeBtn.disabled = false;
+      }
+    };
+  }
+  const addBtn = $("btnCreateAccount");
+  if (addBtn) {
+    addBtn.onclick = () => openAccountDialog(null);
+  }
+}
+
+const POLICY_FIELDS = {
+  min_submit_gap_seconds: ["最小提交间隔（秒）", 12],
+  max_inflight_jobs: ["最大在途任务", 1],
+  daily_submit_limit: ["每日提交上限（0 为不限）", 0],
+  rate_limit_pause_threshold: ["429 暂停阈值", 1],
+  cooldown_minutes: ["冷却分钟数", 0],
+  post_takeover_grace_seconds: ["接管结束宽限秒数", 0],
+};
+
+async function renderManageAccountDetail(id, serial) {
+  const { account: a } = await api("accounts/" + encodeURIComponent(id));
+  if (serial !== renderSerial) return;
+  updateBreadcrumb();
+  const takeover = Boolean(a.pause?.holds?.human_operating);
+  const manualPaused = Boolean(a.pause?.holds?.manual);
+  const blocks = Object.keys(a.pause?.blocks || {});
+
+  const container = $("manageView");
+  container.innerHTML =
+    renderDesktopBanner() +
+    `<div class="manage-toolbar">
+      <button type="button" class="btn" id="btnBackToAccounts">← 返回账号与槽位列表</button>
+      <div class="bar-group">
+        <button type="button" class="btn" id="btnEditAccountMeta">编辑名称 / 优先级 / 启停</button>
+      </div>
+    </div>
+    <div class="detail-stack">
+      <section class="panel-card">
+        <div class="panel-head">
+          <div class="panel-title-row">
+            <strong class="panel-title">${esc(a.label)}</strong>
+            <span class="spec-chip ${accountStatusClass(a)}">${esc(accountStatusText(a))}</span>
+            <span class="spec-chip num">优先级 ${esc(a.priority)}</span>
+          </div>
+          <button type="button" class="btn" id="btnRefreshAccount">只读刷新资格</button>
+        </div>
+        <div class="fact-row num">
+          <div>
+            <div class="fact-label">套餐与资格</div>
+            <strong>${esc(a.cached?.plan_type || "待刷新")}</strong>
+            <div class="fact-sub ${a.cached?.can_relax ? "ok" : ""}">Relax ${a.cached?.can_relax ? "可用" : "不可用"}</div>
+          </div>
+          <div>
+            <div class="fact-label">今日提交</div>
+            <strong>${esc(a.today_count)} 次</strong>
+            <div class="fact-sub">最小间隔 ${esc(a.policy?.min_submit_gap_seconds ?? 12)}s</div>
+          </div>
+          <div>
+            <div class="fact-label">未决任务</div>
+            <strong>${a.counts_unavailable ? "暂不可用" : esc(a.pending_count)}</strong>
+            <div class="fact-sub">排队 ${esc(a.state_counts?.queued ?? 0)} · 待核对 ${esc(a.state_counts?.acceptance_unknown ?? 0)}</div>
+          </div>
+        </div>
+        <dl class="kv-grid">
+          <dt>账号标识</dt><dd>${esc(a.account_id)}</dd>
+          <dt>浏览器槽位状态</dt><dd>${esc(a.slot_state)}</dd>
+          <dt>出口 IP / 地区</dt><dd>${esc(a.cached?.egress_ip || "待探测")} / ${esc(a.cached?.egress_region || "—")}</dd>
+          <dt>会话更新时间</dt><dd>${esc(a.cached?.refreshed_at || "—")}</dd>
+        </dl>
+        ${
+          blocks.length
+            ? `<div class="reason-chips">${blocks
+                .map((reason) => {
+                  const cooldownBtn =
+                    reason === "rate_limited" || reason === "cloudflare_challenge"
+                      ? `<button type="button" class="btn sm" data-cooldown-clear="${esc(reason)}">直接清除冷却 (${esc(reason)})</button>`
+                      : "";
+                  return `<button type="button" class="btn sm" data-clear-block="${esc(reason)}">核验后清除 ${esc(reason)}</button>${cooldownBtn}`;
+                })
+                .join("")}</div>`
+            : ""
+        }
+      </section>
+
+      <section class="panel-card">
+        <strong class="panel-title">单账号人工接管与远程桌面聚焦</strong>
+        <p class="help-note">仅暂停当前账号队列，其余会员槽位照常服务。结束接管不会自动清除风控阻塞原因。</p>
+        <div class="bar-group">
+          <button type="button" class="btn" id="btnTakeover">${takeover ? "结束人工接管" : "开始人工接管"}</button>
+          <button type="button" class="btn" id="btnManualPause">${manualPaused ? "解除手动暂停" : "手动暂停队列"}</button>
+          <label class="check"><input type="checkbox" id="chkPauseOnFocus" checked />聚焦桌面时自动暂停本号队列</label>
+          <button type="button" class="btn primary" id="btnFocusDesktop">打开并聚焦桌面</button>
+        </div>
+      </section>
+
+      <section class="panel-card">
+        <strong class="panel-title">独立出口代理</strong>
+        <p class="help-note">默认出口：${esc(state.proxies?.default || "—")}；允许主机：${esc((state.proxies?.allowed_hosts || []).join(", ") || "—")}（端口 ${esc(state.proxies?.min_port ?? 1080)}–${esc(state.proxies?.max_port ?? 1099)}）。修改前须先暂停或接管本账号，且结清全部未决任务。</p>
+        <label class="field">
+          <span>代理地址 (proxy_url)</span>
+          <input id="inpProxyUrl" value="${esc(a.proxy_url || "")}" placeholder="${esc(state.proxies?.default || "留空使用默认出口")}" />
+        </label>
+        <div class="bar-group help-note">
+          <button type="button" class="btn" id="btnProbeProxy">只读探测出口</button>
+          <button type="button" class="btn primary" id="btnSaveProxy">保存出口设置</button>
+          <span id="txtProbeResult" class="num muted-caption"></span>
+        </div>
+      </section>
+
+      <section class="panel-card">
+        <strong class="panel-title">调度与风控策略</strong>
+        <form id="formAccountPolicy">
+          <div class="form-grid">
+            ${Object.entries(POLICY_FIELDS)
+              .map(
+                ([key, [label, min]]) =>
+                  `<label class="field"><span>${esc(label)}</span><input name="${esc(key)}" type="number" min="${min}" value="${esc(a.policy?.[key] ?? min)}" required /></label>`,
+              )
+              .join("")}
+            <label class="field">
+              <span>默认速度</span>
+              <select name="default_speed">
+                ${["relax", "fast", "turbo"]
+                  .map(
+                    (sp) =>
+                      `<option value="${sp}" ${a.policy?.default_speed === sp ? "selected" : ""}>${sp}</option>`,
+                  )
+                  .join("")}
+              </select>
+            </label>
+            <label class="field">
+              <span>极速模式许可</span>
+              <select name="allow_turbo">
+                <option value="false" ${!a.policy?.allow_turbo ? "selected" : ""}>禁止 Turbo</option>
+                <option value="true" ${a.policy?.allow_turbo ? "selected" : ""}>允许 Turbo</option>
+              </select>
+            </label>
+          </div>
+          <button type="submit" class="btn primary">保存风控策略</button>
+        </form>
+      </section>
+
+      <section class="panel-card">
+        <strong class="panel-title">计数与归档治理</strong>
+        <p class="help-note">归档前须先停用账号并结清全部未决任务；历史调用与审计日志长期保留。</p>
+        <div class="bar-group">
+          <button type="button" class="btn" id="btnResetCounters">重置今日计数</button>
+          <button type="button" class="btn danger" id="btnArchiveAccount">归档此会员账号</button>
+        </div>
+      </section>
+    </div>`;
+
+  bindDesktopBannerEvents();
+  $("btnBackToAccounts").onclick = () => goRoute(ROOT + "manage");
+  $("btnEditAccountMeta").onclick = () => openAccountDialog(a);
+  $("btnRefreshAccount").onclick = async () => {
+    $("btnRefreshAccount").disabled = true;
+    try {
+      await api("accounts/" + encodeURIComponent(id) + "/refresh", "POST", {});
+      await render();
+    } catch (e) {
+      notice(e.message);
+    } finally {
+      if ($("btnRefreshAccount")) $("btnRefreshAccount").disabled = false;
+    }
+  };
+  $("btnTakeover").onclick = async () => {
+    try {
+      await accountAction(a, "takeover", { action: takeover ? "end" : "start" });
+    } catch (e) {
+      notice(e.message);
+    }
+  };
+  $("btnManualPause").onclick = async () => {
+    try {
+      await accountAction(a, "action", { action: manualPaused ? "resume" : "pause" });
+    } catch (e) {
+      notice(e.message);
+    }
+  };
+  $("btnFocusDesktop").onclick = async () => {
+    $("btnFocusDesktop").disabled = true;
+    try {
+      await openDesktopWindow(a, $("chkPauseOnFocus").checked);
+    } catch (e) {
+      notice(e.message);
+    } finally {
+      if ($("btnFocusDesktop")) $("btnFocusDesktop").disabled = false;
+    }
+  };
+  $("btnProbeProxy").onclick = async () => {
+    $("btnProbeProxy").disabled = true;
+    try {
+      const res = await api("egress/probe", "POST", {
+        proxy_url: $("inpProxyUrl").value.trim(),
+      });
+      $("txtProbeResult").textContent = JSON.stringify(res.egress);
+    } catch (e) {
+      notice(e.message);
+    } finally {
+      if ($("btnProbeProxy")) $("btnProbeProxy").disabled = false;
+    }
+  };
+  $("btnSaveProxy").onclick = async () => {
+    try {
+      await accountAction(
+        a,
+        "credential",
+        { proxy_url: $("inpProxyUrl").value.trim() },
+        "PUT",
+      );
+    } catch (e) {
+      notice(e.message);
+    }
+  };
+  $("btnResetCounters").onclick = async () => {
+    try {
+      await accountAction(a, "action", { action: "counters_reset" });
+    } catch (e) {
+      notice(e.message);
+    }
+  };
+  $("btnArchiveAccount").onclick = async () => {
+    if (!confirm("确认归档该会员账号并回收其浏览器槽位目录？历史调用与审计记录将继续保留。")) return;
+    try {
+      await api("accounts/" + encodeURIComponent(id), "DELETE", mutation(a.revision));
+      goRoute(ROOT + "manage");
+    } catch (e) {
+      notice(e.message);
+    }
+  };
+  container.querySelectorAll("[data-clear-block]").forEach((btn) => {
+    btn.onclick = async () => {
+      try {
+        await accountAction(a, "action", {
+          action: "clear_block",
+          reason: btn.dataset.clearBlock,
+        });
+      } catch (e) {
+        notice(e.message);
+      }
+    };
+  });
+  container.querySelectorAll("[data-cooldown-clear]").forEach((btn) => {
+    btn.onclick = async () => {
+      try {
+        await accountAction(a, "action", {
+          action: "cooldown_clear",
+          reason: btn.dataset.cooldownClear,
+        });
+      } catch (e) {
+        notice(e.message);
+      }
+    };
+  });
+  $("formAccountPolicy").onsubmit = async (ev) => {
+    ev.preventDefault();
+    const submitter = ev.submitter;
+    if (submitter) submitter.disabled = true;
+    try {
+      const fd = Object.fromEntries(new FormData(ev.target));
+      const nextPolicy = { ...a.policy };
+      for (const key of Object.keys(POLICY_FIELDS)) {
+        nextPolicy[key] = Number(fd[key]);
+      }
+      nextPolicy.default_speed = fd.default_speed;
+      nextPolicy.allow_turbo = fd.allow_turbo === "true";
+      await accountAction(a, "policy", { policy: nextPolicy }, "PUT");
+      notice("风控策略已保存");
+    } catch (e) {
+      notice(e.message);
+    } finally {
+      if (submitter) submitter.disabled = false;
+    }
+  };
+}
+
+async function renderManageOverview(serial) {
+  const container = $("manageView");
+  const subTabsHtml = `<div class="manage-toolbar">
+    <div class="sub-tabs" id="manageSubTabs">
+      <button type="button" class="sub-tab ${state.manageSub === "accounts" ? "active" : ""}" data-msub="accounts">账号与槽位 (${state.accounts.length})</button>
+      <button type="button" class="sub-tab ${state.manageSub === "calls" ? "active" : ""}" data-msub="calls">调用与对账记录</button>
+      <button type="button" class="sub-tab ${state.manageSub === "audit" ? "active" : ""}" data-msub="audit">审计日志</button>
+      <button type="button" class="sub-tab ${state.manageSub === "models" ? "active" : ""}" data-msub="models">模型目录</button>
+    </div>
+    <span class="num muted-caption">默认出口：${esc(state.proxies?.default || "未配置")}</span>
+  </div>`;
+
+  if (state.manageSub === "accounts") {
+    const cards = state.accounts.length
+      ? `<div class="acct-grid">${state.accounts
+          .map((a) => {
+            const proxyText =
+              a.proxy_url || (state.proxies?.default ? `默认出口 (${state.proxies.default})` : "默认出口");
+            const takeover = Boolean(a.pause?.holds?.human_operating);
+            return `<article class="panel-card">
+              <div class="panel-head">
+                <div class="panel-title-row">
+                  <strong class="panel-title"><a href="${ROOT}accounts/${encodeURIComponent(a.account_id)}">${esc(a.label)}</a></strong>
+                  <span class="spec-chip ${accountStatusClass(a)}">${esc(accountStatusText(a))}</span>
+                  <span class="spec-chip num">优先级 ${esc(a.priority)}</span>
+                </div>
+                <div class="bar-group">
+                  <button type="button" class="btn sm" data-refresh-acct="${esc(a.account_id)}">只读刷新</button>
+                  <button type="button" class="btn sm primary" data-focus-acct="${esc(a.account_id)}">打开并聚焦桌面</button>
+                </div>
+              </div>
+              <div class="fact-row num">
+                <div>
+                  <div class="fact-label">套餐与资格</div>
+                  <strong>${esc(a.cached?.plan_type || "待刷新")}</strong>
+                  <div class="fact-sub ${a.cached?.can_relax ? "ok" : ""}">Relax ${a.cached?.can_relax ? "可用" : "不可用"}</div>
+                </div>
+                <div>
+                  <div class="fact-label">今日提交</div>
+                  <strong>${esc(a.today_count)} 次</strong>
+                  <div class="fact-sub">最小间隔 ${esc(a.policy?.min_submit_gap_seconds ?? 12)}s</div>
+                </div>
+                <div>
+                  <div class="fact-label">未决任务</div>
+                  <strong>${a.counts_unavailable ? "暂不可用" : esc(a.pending_count)}</strong>
+                  <div class="fact-sub">排队 ${esc(a.state_counts?.queued ?? 0)} · 待核对 ${esc(a.state_counts?.acceptance_unknown ?? 0)}</div>
+                </div>
+              </div>
+              <div class="panel-foot">
+                <span class="num">出口：${esc(proxyText)}</span>
+                <div class="bar-group">
+                  <button type="button" class="btn sm" data-toggle-takeover="${esc(a.account_id)}">${takeover ? "结束接管" : "人工接管"}</button>
+                  <a class="btn sm" href="${ROOT}accounts/${encodeURIComponent(a.account_id)}">风控与详情</a>
+                </div>
+              </div>
+            </article>`;
+          })
+          .join("")}</div>`
+      : `<section class="panel-card">暂无会员账号，请点击右上角「+ 新增会员账号」。</section>`;
+
+    container.innerHTML = renderDesktopBanner() + subTabsHtml + cards;
+    bindDesktopBannerEvents();
+    container.querySelectorAll("[data-focus-acct]").forEach((btn) => {
+      const acct = state.accounts.find((x) => x.account_id === btn.dataset.focusAcct);
+      if (acct) {
+        btn.onclick = async () => {
+          btn.disabled = true;
+          try {
+            await openDesktopWindow(acct, true);
+          } catch (e) {
+            notice(e.message);
+          } finally {
+            btn.disabled = false;
+          }
+        };
+      }
+    });
+    container.querySelectorAll("[data-refresh-acct]").forEach((btn) => {
+      btn.onclick = async () => {
+        btn.disabled = true;
+        try {
+          await api("accounts/" + encodeURIComponent(btn.dataset.refreshAcct) + "/refresh", "POST", {});
+          await render();
+        } catch (e) {
+          notice(e.message);
+        } finally {
+          btn.disabled = false;
+        }
+      };
+    });
+    container.querySelectorAll("[data-toggle-takeover]").forEach((btn) => {
+      const acct = state.accounts.find((x) => x.account_id === btn.dataset.toggleTakeover);
+      if (acct) {
+        btn.onclick = async () => {
+          btn.disabled = true;
+          try {
+            const active = Boolean(acct.pause?.holds?.human_operating);
+            await accountAction(acct, "takeover", { action: active ? "end" : "start" });
+          } catch (e) {
+            notice(e.message);
+          } finally {
+            btn.disabled = false;
+          }
+        };
+      }
+    });
+    return;
+  }
+
+  if (state.manageSub === "calls" || state.manageSub === "audit") {
+    const kind = state.manageSub;
+    const result = await fetchRecords(kind, {
+      account_id: state.manageFilter,
+      limit: 100,
+    });
+    if (serial !== renderSerial) return;
+    const filterSelect = `<div class="panel-head">
+      <strong class="panel-title">${kind === "calls" ? "调用与异常对账台账" : "账号与桌面操作审计"}</strong>
+      <div class="bar-group">
+        <select id="manageRecordAcctFilter" class="select" aria-label="按账号筛选记录">
+          <option value="">全部账号（含已归档）</option>
+          ${state.accounts
+            .map(
+              (a) =>
+                `<option value="${esc(a.account_id)}" ${a.account_id === state.manageFilter ? "selected" : ""}>${esc(a.label)}</option>`,
+            )
+            .join("")}
+        </select>
+      </div>
+    </div>`;
+
+    const countsLine =
+      kind === "calls"
+        ? `<p class="help-note num">状态统计：${esc(JSON.stringify(result.state_counts || {}))}</p>`
+        : "";
+
+    const rowsHtml =
+      kind === "calls"
+        ? (result.items || [])
+            .map((item) => {
+              const badge = callStatusBadge(item);
+              const gpu = item.params?.gpu_minutes ? `${item.params.gpu_minutes} gpu_min` : "0 gpu_min";
+              const canReconcile = item.call.state === "acceptance_unknown";
+              return `<tr>
+                <td>${esc(item.call.call_id)} · ${esc(formatTime(item.created_at))}</td>
+                <td>${esc(item.account_label)}</td>
+                <td>${esc(item.model_id)} · ${esc(item.capability_id)} · ${esc(speedDisplay(item.speed))}</td>
+                <td>${esc(gpu)}</td>
+                <td>
+                  <span class="spec-chip ${badge.cls}">${esc(badge.text)}</span>
+                  ${item.call.reason_code ? `<span class="muted-caption">${esc(item.call.reason_code)}</span>` : ""}
+                  ${
+                    canReconcile
+                      ? `<button type="button" class="btn sm primary" data-reconcile-call="${esc(item.call.call_id)}" data-reconcile-rev="${esc(item.call.revision)}">人工对账</button>`
+                      : ""
+                  }
+                </td>
+              </tr>`;
+            })
+            .join("")
+        : (result.items || [])
+            .map(
+              (item) => `<tr>
+                <td>${esc(formatTime(item.at))}</td>
+                <td>${esc(item.account_label || item.account_id || "渠道级")}</td>
+                <td>${esc(item.actor)}</td>
+                <td>${esc(item.action)} · ${esc(JSON.stringify(item.detail))}</td>
+              </tr>`,
+            )
+            .join("");
+
+    const headers =
+      kind === "calls"
+        ? ["调用编号 / 时间", "会员账号", "模型 / 能力 / 速度", "估算耗时", "状态与对账"]
+        : ["时间", "会员账号", "操作人", "动作摘要"];
+
+    container.innerHTML =
+      renderDesktopBanner() +
+      subTabsHtml +
+      `<section class="panel-card">
+        ${filterSelect}
+        ${countsLine}
+        <div class="table-wrap">
+          <table class="num">
+            <thead><tr>${headers.map((h) => `<th>${esc(h)}</th>`).join("")}</tr></thead>
+            <tbody>${rowsHtml}</tbody>
+          </table>
+        </div>
+        ${(result.items || []).length ? "" : `<p class="help-note">暂无记录</p>`}
+      </section>`;
+
+    bindDesktopBannerEvents();
+    $("manageRecordAcctFilter").onchange = () => {
+      const val = $("manageRecordAcctFilter").value;
+      goRoute(ROOT + kind + (val ? "?account=" + encodeURIComponent(val) : ""));
+    };
+    container.querySelectorAll("[data-reconcile-call]").forEach((btn) => {
+      btn.onclick = () => {
+        state.reconcileTarget = {
+          callId: btn.dataset.reconcileCall,
+          revision: Number(btn.dataset.reconcileRev || "1"),
+        };
+        $("reconcile-call-meta").textContent = `调用编号：${state.reconcileTarget.callId}（版本 r${state.reconcileTarget.revision}）`;
+        $("r-action").value = "bind_job";
+        $("r-job").value = "";
+        $("r-job-wrap").hidden = false;
+        $("reconcile-error").textContent = "";
+        $("reconcile-dialog").showModal();
+      };
+    });
+    return;
+  }
+
+  const modelsDoc = await api("models");
+  if (serial !== renderSerial) return;
+  const caps = Array.isArray(modelsDoc?.capabilities) ? modelsDoc.capabilities : [];
+  container.innerHTML =
+    renderDesktopBanner() +
+    subTabsHtml +
+    `<section class="panel-card">
+      <strong class="panel-title">渠道模型能力目录</strong>
+      <div class="table-wrap">
+        <table class="num">
+          <thead><tr><th>模型标识</th><th>能力标识</th><th>操作类型</th><th>准入状态</th></tr></thead>
+          <tbody>
+            ${caps
+              .map(
+                (c) => `<tr>
+                  <td>${esc(c.model_id)}</td>
+                  <td>${esc(c.capability_id)}</td>
+                  <td>${esc(c.operation)}</td>
+                  <td><span class="spec-chip ${c.execution_state === "enabled" ? "ok" : "warn"}">${esc(c.execution_state)}</span></td>
+                </tr>`,
+              )
+              .join("")}
+          </tbody>
+        </table>
+      </div>
+      ${caps.length ? "" : `<p class="help-note">当前环境未挂载静态能力目录文件，管理面创作工作台仍支持直连提交。</p>`}
+    </section>`;
+  bindDesktopBannerEvents();
+}
+
+/* ==================== ROUTING & POLLING ==================== */
+function getRoute() {
+  if (currentRoute && currentRoute.startsWith(ROOT)) return currentRoute;
+  const navPath = window.$wujie?.props?.appSDK?.navigation?.get?.()?.path;
+  if (typeof navPath === "string" && navPath.length > 0) {
+    return ROOT + navPath.replace(/^\//, "");
+  }
+  return location.hash && location.hash.startsWith(ROOT) ? location.hash : ROOT;
+}
+
+function applyRouteToState(hash) {
+  const clean = hash.startsWith(ROOT) ? hash.slice(ROOT.length) : "";
+  const [path, query = ""] = clean.split("?");
+  const acctFilter = new URLSearchParams(query).get("account") || "";
+  if (acctFilter && !/^(default|acct_[a-f0-9]{8})$/.test(acctFilter)) {
+    state.manageFilter = "";
+  } else {
+    state.manageFilter = acctFilter;
+  }
+
+  state.detailAccountId = "";
+  if (!path || path === "studio") {
+    state.page = "studio";
+  } else if (path === "works") {
+    state.page = "works";
+  } else if (path === "manage") {
+    state.page = "manage";
+    state.manageSub = "accounts";
+  } else if (/^accounts\/(default|acct_[a-f0-9]{8})$/.test(path)) {
+    state.page = "manage";
+    state.manageSub = "accounts";
+    state.detailAccountId = path.split("/")[1];
+  } else if (path === "calls" || path === "audit" || path === "models") {
+    state.page = "manage";
+    state.manageSub = path;
+  } else {
+    state.page = "studio";
+  }
+}
+
+function goRoute(targetHash) {
+  const next = targetHash && targetHash.startsWith(ROOT) ? targetHash : ROOT;
+  currentRoute = next;
+  const subPath = "/" + next.slice(ROOT.length);
+  const nav = window.$wujie?.props?.appSDK?.navigation;
+  if (nav?.request) {
+    nav.request({ target: "app", path: subPath }).catch((err) => notice(err.message));
+  } else if (location.hash !== next) {
+    location.hash = next;
+    return;
+  }
+  render();
+}
+
+async function refreshCallsOnly() {
+  const res = await fetchRecords("calls", { limit: 100 });
+  state.calls = Array.isArray(res.items) ? res.items : [];
+  state.stateCounts = res.state_counts || {};
+  if (!state.activeTaskId && state.calls.length > 0) {
+    hydrateFromTask(state.calls[0]);
+  } else {
+    syncRailUI();
+    renderStage();
+  }
+  renderWorks();
+}
+
+function ensurePolling() {
+  const hasActive = state.calls.some((x) => isRunningState(x.call.state));
+  if (!hasActive) {
+    if (pollTimer) {
+      clearInterval(pollTimer);
+      pollTimer = null;
+    }
+    return;
+  }
+  if (!pollTimer) {
+    pollTimer = setInterval(async () => {
+      try {
+        await refreshCallsOnly();
+        ensurePolling();
+      } catch {
+        // Transient poll errors do not interrupt UI interaction.
+      }
+    }, 3000);
+  }
+}
+
+let initialHydrated = false;
+
+async function render() {
+  const serial = ++renderSerial;
+  applyRouteToState(getRoute());
+  syncPageContainers();
+  try {
+    const [accountsDoc, desktopDoc, proxiesDoc, callsDoc] = await Promise.all([
+      api("accounts/search", "POST", {}),
+      api("desktop"),
+      api("proxies").catch(() => state.proxies),
+      fetchRecords("calls", { limit: 100 }),
+    ]);
+    if (serial !== renderSerial) return;
+    state.accounts = accountsDoc.accounts || [];
+    state.maxSlots = accountsDoc.max_active_slots || 4;
+    state.maxAccounts = accountsDoc.max_accounts || 16;
+    state.desktop = desktopDoc || {};
+    state.proxies = proxiesDoc;
+    state.calls = Array.isArray(callsDoc.items) ? callsDoc.items : [];
+    state.stateCounts = callsDoc.state_counts || {};
+
+    populateAccountSelects();
+
+    if (!initialHydrated) {
+      initialHydrated = true;
+      if (state.calls.length > 0) {
+        hydrateFromTask(state.calls[0]);
+      } else {
+        syncRailUI();
+        renderStage();
+      }
+    } else {
+      syncRailUI();
+      renderStage();
+    }
+    renderWorks();
+
+    if (state.page === "manage") {
+      if (state.detailAccountId) {
+        await renderManageAccountDetail(state.detailAccountId, serial);
+      } else {
+        await renderManageOverview(serial);
+      }
+    }
+    ensurePolling();
+    if (serial === renderSerial) {
+      syncHeight();
+    }
+  } catch (e) {
+    if (serial === renderSerial) {
+      notice(e.message);
+    }
+  }
+}
+
+/* ==================== GLOBAL EVENTS & POPOVERS ==================== */
+function togglePopover(which) {
+  const popMap = { ratio: "popRatio", speed: "popSpeed", adv: "popAdv" };
+  const pillMap = { ratio: "pillRatio", speed: "pillSpeed", adv: "pillAdv" };
+  Object.keys(popMap).forEach((k) => {
+    const pop = $(popMap[k]);
+    const nextOpen = k === which ? pop.hidden : false;
+    pop.hidden = !nextOpen;
+    $(pillMap[k]).classList.toggle("open", nextOpen);
+  });
+}
+
+document.addEventListener("click", (e) => {
+  const link = e.target.closest?.("a");
+  if (link && link.hash && link.hash.startsWith(ROOT)) {
+    e.preventDefault();
+    goRoute(link.hash);
+    return;
+  }
+
+  if (e.target.closest("[data-back-manage]")) {
+    goRoute(ROOT + "manage");
+    return;
+  }
+
+  const pageBtn = e.target.closest("[data-page]");
+  if (pageBtn) {
+    const p = pageBtn.dataset.page;
+    goRoute(ROOT + (p === "studio" ? "studio" : p));
+    return;
+  }
+
+  const msub = e.target.closest("[data-msub]");
+  if (msub) {
+    const sub = msub.dataset.msub;
+    goRoute(ROOT + (sub === "accounts" ? "manage" : sub));
+    return;
+  }
+
+  const stBtn = e.target.closest("[data-st]");
+  if (stBtn) {
+    state.worksStatus = stBtn.dataset.st;
+    renderWorks();
+    return;
+  }
+
+  const modeBtn = e.target.closest("[data-mode]");
+  if (modeBtn) {
+    state.studioMode = modeBtn.dataset.mode;
+    if (state.studioMode === "edit" && state.studioRefs.length === 0) {
+      const cur = activeTask();
+      if (cur && cur.call.state === "succeeded" && (cur.call.outputs?.length || 0) > 0) {
+        const idx = state.selectedCellIdx + 1;
+        state.studioRefs = [
+          {
+            type: "work",
+            sourceCallId: cur.call.call_id,
+            outputIdx: idx,
+            mediaCallId: cur.call.call_id,
+            mediaKind: "output",
+            mediaIdx: idx,
+            preview: mediaCache.get(mediaKey(cur.call.call_id, "output", idx, true)) || "",
+          },
+        ];
+      }
+    }
+    syncRailUI();
+    return;
+  }
+
+  const popBtn = e.target.closest("[data-pop]");
+  if (popBtn) {
+    togglePopover(popBtn.dataset.pop);
+    return;
+  }
+
+  const ratioBtn = e.target.closest("[data-ratio]");
+  if (ratioBtn) {
+    state.selectedRatio = ratioBtn.dataset.ratio;
+    syncRailUI();
+    return;
+  }
+
+  const speedBtn = e.target.closest("[data-speed]");
+  if (speedBtn) {
+    state.selectedSpeed = speedBtn.dataset.speed;
+    syncRailUI();
+    return;
+  }
+
+  if (e.target.closest("#pillRaw")) {
+    state.rawOn = !state.rawOn;
+    syncRailUI();
+    return;
+  }
+  if (e.target.closest("#pillThinking")) {
+    state.thinkingOn = !state.thinkingOn;
+    syncRailUI();
+    return;
+  }
+  if (e.target.closest("#openHistoryDrawerBtn")) {
+    const d = $("historyDrawer");
+    d.hidden = !d.hidden;
+    return;
+  }
+  if (e.target.closest("#tileAddBtn")) {
+    $("localFileInput").click();
+    return;
+  }
+  if (e.target.closest("#clearRefsBtn")) {
+    state.studioRefs = [];
+    syncRailUI();
+    return;
+  }
+  if (e.target.closest("#clearPromptBtn")) {
+    $("promptInput").value = "";
+    syncRailUI();
+    return;
+  }
+
+  const pickWork = e.target.closest("[data-pick-call]");
+  if (pickWork) {
+    if (state.studioRefs.length >= 4) {
+      notice("最多支持添加 4 张参考图");
+      return;
+    }
+    const cid = pickWork.dataset.pickCall;
+    state.studioRefs.push({
+      type: "work",
+      sourceCallId: cid,
+      outputIdx: 1,
+      mediaCallId: cid,
+      mediaKind: "output",
+      mediaIdx: 1,
+      preview: mediaCache.get(mediaKey(cid, "output", 1, true)) || "",
+    });
+    syncRailUI();
+    return;
+  }
+
+  const delRef = e.target.closest("[data-del-ref]");
+  if (delRef) {
+    state.studioRefs.splice(Number(delRef.dataset.delRef), 1);
+    syncRailUI();
+    return;
+  }
+
+  const mention = e.target.closest("[data-mention]");
+  if (mention) {
+    const ta = $("promptInput");
+    const prefix = ta.value && !ta.value.endsWith(" ") ? ta.value + " " : ta.value;
+    ta.value = prefix + mention.dataset.mention + " ";
+    ta.focus();
+    syncRailUI();
+    return;
+  }
+
+  const cell = e.target.closest("[data-cell-idx]");
+  if (cell) {
+    state.selectedCellIdx = Number(cell.dataset.cellIdx);
+    renderStage();
+    return;
+  }
+
+  const sview = e.target.closest("[data-sview]");
+  if (sview) {
+    state.stageView = sview.dataset.sview;
+    renderStage();
+    return;
+  }
+
+  const film = e.target.closest("[data-film-call]");
+  if (film) {
+    const found = state.calls.find((x) => x.call.call_id === film.dataset.filmCall);
+    if (found) hydrateFromTask(found);
+    return;
+  }
+
+  if (e.target.closest("#editCurrentCellBtn")) {
+    const cur = activeTask();
+    if (!cur || cur.call.state !== "succeeded") return;
+    const idx = state.selectedCellIdx + 1;
+    state.studioMode = "edit";
+    state.studioRefs = [
+      {
+        type: "work",
+        sourceCallId: cur.call.call_id,
+        outputIdx: idx,
+        mediaCallId: cur.call.call_id,
+        mediaKind: "output",
+        mediaIdx: idx,
+        preview: mediaCache.get(mediaKey(cur.call.call_id, "output", idx, true)) || "",
+      },
+    ];
+    syncRailUI();
+    return;
+  }
+
+  if (e.target.closest("#downloadCellBtn")) {
+    downloadSelectedCandidate();
+    return;
+  }
+
+  if (e.target.closest("#singleStageImg")) {
+    const src = $("singleStageImg").getAttribute("src");
+    if (src) {
+      $("lightbox-img").src = src;
+      $("lightbox-dialog").showModal();
+    }
+    return;
+  }
+
+  if (e.target.closest("#jumpWorksBtn")) {
+    goRoute(ROOT + "works");
+    return;
+  }
+  if (e.target.closest("#goStudioBtn")) {
+    goRoute(ROOT + "studio");
+    return;
+  }
+  if (e.target.closest("#worksRefreshBtn")) {
+    refreshCallsOnly().catch((err) => notice(err.message));
+    return;
+  }
+
+  const editCard = e.target.closest("[data-edit-call]");
+  if (editCard) {
+    e.stopPropagation();
+    const found = state.calls.find((x) => x.call.call_id === editCard.dataset.editCall);
+    if (found) {
+      hydrateFromTask(found);
+      state.studioMode = "edit";
+      state.studioRefs = [
+        {
+          type: "work",
+          sourceCallId: found.call.call_id,
+          outputIdx: 1,
+          mediaCallId: found.call.call_id,
+          mediaKind: "output",
+          mediaIdx: 1,
+          preview: mediaCache.get(mediaKey(found.call.call_id, "output", 1, true)) || "",
+        },
+      ];
+      syncRailUI();
+      goRoute(ROOT + "studio");
+    }
+    return;
+  }
+
+  const openCard = e.target.closest("[data-open-call]");
+  if (openCard) {
+    const found = state.calls.find((x) => x.call.call_id === openCard.dataset.openCall);
+    if (found) {
+      state.stageView = "quad";
+      hydrateFromTask(found);
+      goRoute(ROOT + "studio");
+    }
+  }
+});
+
+document.addEventListener("dblclick", (e) => {
+  const cell = e.target.closest("[data-cell-idx]");
+  if (cell) {
+    state.selectedCellIdx = Number(cell.dataset.cellIdx);
+    state.stageView = "single";
+    renderStage();
+  }
+});
+
+document.addEventListener("paste", (e) => {
+  if (state.page !== "studio") return;
+  const items = Array.from(e.clipboardData?.items || []);
+  const files = items
+    .filter((it) => it.kind === "file" && it.type.startsWith("image/"))
+    .map((it) => it.getAsFile())
+    .filter(Boolean);
+  if (files.length > 0) {
+    e.preventDefault();
+    stageLocalFiles(files);
+  }
+});
+
+$("modelSelect").addEventListener("change", (e) => {
+  state.selectedModel = e.target.value;
+  syncRailUI();
+});
+$("accountSelect").addEventListener("change", (e) => {
+  state.selectedAccount = e.target.value;
+});
+$("promptInput").addEventListener("input", syncRailUI);
+$("submitBtn").addEventListener("click", submitStudioTask);
+$("localFileInput").addEventListener("change", (e) => {
+  stageLocalFiles(e.target.files);
+  e.target.value = "";
+});
+
+$("worksSearch").addEventListener("input", renderWorks);
+$("worksModelFilter").addEventListener("change", renderWorks);
+$("worksModeFilter").addEventListener("change", renderWorks);
+$("worksAcctFilter").addEventListener("change", renderWorks);
+
 $("cancel-dialog").onclick = () => $("acct-dialog").close();
 $("account-form").onsubmit = async (event) => {
   event.preventDefault();
   const save = event.submitter;
-  save.disabled = true;
+  if (save) save.disabled = true;
   try {
-    const a = state.edit;
+    const a = state.editAccount;
     const fields = {
       label: $("f-label").value.trim(),
       priority: Number($("f-priority").value),
@@ -115,317 +1930,131 @@ $("account-form").onsubmit = async (event) => {
   } catch (e) {
     $("dialog-error").textContent = e.message;
   } finally {
-    save.disabled = false;
+    if (save) save.disabled = false;
   }
 };
-async function accountAction(a, route, fields, method = "POST") {
-  await api(
-    "accounts/" + encodeURIComponent(a.account_id) + "/" + route,
-    method,
-    mutation(a.revision, fields),
-  );
-  await render();
-}
-function desktopBanner() {
-  if (!state.desktop.open) return "";
-  return `<div class="banner"><div><strong>远程桌面已开启</strong> · 当前聚焦：${esc(state.desktop.focus_account_id || "未聚焦")}</div><div class="actions"><a class="btn" href="/apps/midjourney/desktop/" target="_blank" rel="noopener">打开桌面</a><button class="btn" id="close-desktop">关闭桌面</button></div></div>`;
-}
-async function openDesktopFor(a, pauseQueue = true) {
-  const popup = window.open("about:blank", "_blank");
+
+$("r-action").addEventListener("change", () => {
+  $("r-job-wrap").hidden = $("r-action").value !== "bind_job";
+});
+$("cancel-reconcile").onclick = () => $("reconcile-dialog").close();
+$("reconcile-form").onsubmit = async (event) => {
+  event.preventDefault();
+  if (!state.reconcileTarget) return;
+  const save = event.submitter;
+  if (save) save.disabled = true;
   try {
-    await accountAction(a, "desktop/focus", { pause_queue: pauseQueue });
-    if (popup && !popup.closed) {
-      popup.opener = null;
-      popup.location.href = "/apps/midjourney/desktop/";
-    } else {
-      window.open("/apps/midjourney/desktop/", "_blank", "noopener");
-    }
-  } catch (e) {
-    if (popup && !popup.closed) popup.close();
-    throw e;
-  }
-}
-function bindDesktop() {
-  if ($("close-desktop"))
-    bind("close-desktop", async () => {
-      await api("desktop/close", "POST", mutation(state.desktop.revision));
-      await render();
-    });
-}
-function list() {
-  $("head-actions").append(button("新增账号", () => dialog(), "primary"));
-  $("view").innerHTML =
-    desktopBanner() +
-    state.accounts
-      .map(
-        (a) =>
-          `<section class="card"><div class="card-head"><div class="acct-title"><h2><a href="${ROOT}accounts/${encodeURIComponent(a.account_id)}">${esc(a.label)}</a></h2><span class="badge">${esc(status(a))}</span><span class="badge muted">优先级 ${esc(a.priority)}</span></div><div class="actions"><button class="btn primary" data-open-desktop="${esc(a.account_id)}">打开桌面</button><a class="btn" href="${ROOT}accounts/${encodeURIComponent(a.account_id)}">管理</a></div></div>${facts(a)}<p class="help-note">出口：${esc(a.proxy_url || (state.proxies?.default ? "默认出口 (" + state.proxies.default + ")" : "默认出口"))}</p></section>`,
-      )
-      .join("") +
-    (state.accounts.length
-      ? ""
-      : '<section class="card">暂无账号，请新增账号。</section>');
-  bindDesktop();
-  for (const el of $("view").querySelectorAll("[data-open-desktop]")) {
-    const a = state.accounts.find((x) => x.account_id === el.dataset.openDesktop);
-    if (a) bind(el, () => openDesktopFor(a, true));
-  }
-}
-const policyFields = {
-  min_submit_gap_seconds: ["最小提交间隔（秒）", 12],
-  max_inflight_jobs: ["最大在途任务", 1],
-  daily_submit_limit: ["每日提交上限（0 为不限）", 0],
-  rate_limit_pause_threshold: ["429 暂停阈值", 1],
-  cooldown_minutes: ["冷却分钟数", 0],
-  post_takeover_grace_seconds: ["接管结束宽限秒数", 0],
-};
-async function detail(id, serial) {
-  const { account: a } = await api("accounts/" + encodeURIComponent(id));
-  if (serial !== renderID) return;
-  $("breadcrumb").hidden = false;
-  $("breadcrumb").innerHTML =
-    `<a href="${ROOT}">Midjourney</a><span>/</span><span>${esc(a.label)}</span>`;
-  $("tabs").hidden = true;
-  $("page-title").textContent = a.label;
-  $("head-actions").append(button("编辑名称 / 优先级 / 启停", () => dialog(a)));
-  const takeover = !!a.pause.holds.human_operating;
-  $("view").innerHTML =
-    desktopBanner() +
-    `<section class="card"><div class="card-head"><h2>槽位与会话</h2><span class="badge">${esc(status(a))}</span><button class="btn" id="refresh-account">只读刷新</button></div>${facts(a)}<dl class="kv"><dt>槽位</dt><dd>${esc(a.slot_state)}</dd><dt>出口 IP / 地区</dt><dd>${esc(a.cached.egress_ip || "待探测")} / ${esc(a.cached.egress_region || "—")}</dd><dt>会话更新时间</dt><dd>${esc(a.cached.refreshed_at || "—")}</dd></dl><div class="reason-chips">${Object.keys(
-      a.pause.blocks,
-    )
-      .map(
-        (reason) =>
-          `<button class="btn" data-clear="${esc(reason)}">核验后清除 ${esc(reason)}</button>`,
-      )
-      .join("")}</div></section>
- <section class="card"><h2>单账号人工接管</h2><p class="help-note">仅暂停本账号队列，其余账号照常服务。结束接管不清除其他暂停原因。</p><div class="actions"><button class="btn" id="takeover">${takeover ? "结束接管" : "开始接管"}</button><button class="btn" id="pause">${a.pause.holds.manual ? "解除手动暂停" : "手动暂停"}</button><label class="check"><input type="checkbox" id="pause-queue" checked>聚焦时暂停本账号队列</label><button class="btn primary" id="focus">打开桌面并聚焦</button></div></section>
- <section class="card"><h2>出口代理</h2><label class="field">代理 URL<input id="proxy-url" value="${esc(a.proxy_url)}" placeholder="${esc(state.proxies?.default || "留空使用默认出口")}"></label><p class="help-note">默认出口：${esc(state.proxies?.default || "—")}；允许主机：${esc((state.proxies?.allowed_hosts || []).join(", ") || "—")}（端口 ${esc(state.proxies?.min_port ?? 1080)}–${esc(state.proxies?.max_port ?? 1099)}）。更改前须人工暂停或接管，且没有未决任务。</p><div class="actions"><button class="btn" id="probe">只读探测</button><button class="btn" id="save-proxy">保存出口</button></div><p id="probe-result" role="status"></p></section>
- <section class="card"><h2>调度与风控策略</h2><form id="policy-form"><div class="form-grid">${Object.entries(
-   policyFields,
- )
-   .map(
-     ([key, [label, min]]) =>
-       `<label class="field">${label}<input name="${key}" type="number" min="${min}" value="${esc(a.policy[key] ?? min)}" required></label>`,
-   )
-   .join(
-     "",
-   )}<label class="field">默认速度<select name="default_speed">${["relax", "fast", "turbo"].map((speed) => `<option ${a.policy.default_speed === speed ? "selected" : ""}>${speed}</option>`).join("")}</select></label></div><button class="btn primary">保存策略</button></form></section>
- <section class="card"><h2>账号管理</h2><div class="actions"><button class="btn" id="reset-count">重置计数</button><button class="btn danger" id="archive">归档账号</button></div><p class="help-note">归档前须停用账号并结清任务。调用与审计记录保留。</p></section>`;
-  bindDesktop();
-  bind("refresh-account", async () => {
-    await api("accounts/" + encodeURIComponent(id) + "/refresh", "POST", {});
-    await render();
-  });
-  bind("takeover", () =>
-    accountAction(a, "takeover", { action: takeover ? "end" : "start" }),
-  );
-  bind("pause", () =>
-    accountAction(a, "action", {
-      action: a.pause.holds.manual ? "resume" : "pause",
-    }),
-  );
-  bind("focus", () => openDesktopFor(a, $("pause-queue").checked));
-  bind("save-proxy", () =>
-    accountAction(
-      a,
-      "credential",
-      { proxy_url: $("proxy-url").value.trim() },
-      "PUT",
-    ),
-  );
-  bind("probe", async () => {
-    const result = await api("egress/probe", "POST", {
-      proxy_url: $("proxy-url").value.trim(),
-    });
-    $("probe-result").textContent = JSON.stringify(result.egress);
-  });
-  bind("reset-count", () =>
-    accountAction(a, "action", { action: "counters_reset" }),
-  );
-  bind("archive", async () => {
-    if (!confirm("归档此账号并回收其浏览器资料？调用与审计保留。")) return;
+    const action = $("r-action").value;
+    const jobId = $("r-job").value.trim();
     await api(
-      "accounts/" + encodeURIComponent(id),
-      "DELETE",
-      mutation(a.revision),
+      "calls/" + encodeURIComponent(state.reconcileTarget.callId) + "/reconcile",
+      "POST",
+      mutation(state.reconcileTarget.revision, {
+        action,
+        ...(action === "bind_job" ? { job_id: jobId } : {}),
+      }),
     );
-    location.hash = ROOT;
-  });
-  document.querySelectorAll("[data-clear]").forEach((node) => {
-    node.onclick = async () => {
-      try {
-        await accountAction(a, "action", {
-          action: "clear_block",
-          reason: node.dataset.clear,
-        });
-      } catch (e) {
-        notice(e.message);
-      }
-    };
-  });
-  $("policy-form").onsubmit = async (e) => {
-    e.preventDefault();
-    e.submitter.disabled = true;
-    try {
-      const fields = Object.fromEntries(new FormData(e.target));
-      for (const key of Object.keys(policyFields))
-        fields[key] = Number(fields[key]);
-      await accountAction(
-        a,
-        "policy",
-        { policy: { ...a.policy, ...fields } },
-        "PUT",
-      );
-    } catch (error) {
-      notice(error.message);
-    } finally {
-      e.submitter.disabled = false;
-    }
-  };
-}
-async function records(kind, serial) {
-  const result = await api(kind + "/search", "POST", {
-    account_id: state.filter,
-    limit: 100,
-  });
-  if (serial !== renderID) return;
-  $("view").innerHTML =
-    `<section class="card"><label class="field">筛选账号<select id="filter"><option value="">全部账号（含归档记录）</option>${state.accounts.map((a) => `<option value="${esc(a.account_id)}" ${a.account_id === state.filter ? "selected" : ""}>${esc(a.label)}</option>`).join("")}</select></label><p>${esc(JSON.stringify(result.state_counts))}</p><div class="table-wrap"><table><thead><tr>${(kind === "calls" ? ["调用 / 时间", "账号", "模型 / 操作", "状态 / 结果"] : ["时间", "账号", "操作人", "操作"]).map((x) => `<th>${x}</th>`).join("")}</tr></thead><tbody>${result.items.map((item) => (kind === "calls" ? `<tr><td>${esc(item.call.call_id)} · ${esc(item.created_at)}</td><td>${esc(item.account_label)}</td><td>${esc(item.model_id)} · ${esc(item.capability_id)} · ${esc(item.speed)}</td><td>${esc(item.call.state)} · ${esc(item.call.reason_code)}</td></tr>` : `<tr><td>${esc(item.at)}</td><td>${esc(item.account_label)}</td><td>${esc(item.actor)}</td><td>${esc(item.action)} ${esc(JSON.stringify(item.detail))}</td></tr>`)).join("")}</tbody></table></div>${result.items.length ? "" : "<p>暂无记录</p>"}</section>`;
-  $("filter").onchange = () => {
-    goRoute(
-      ROOT +
-        kind +
-        ($("filter").value
-          ? "?account=" + encodeURIComponent($("filter").value)
-          : ""),
-    );
-  };
-}
-function getRoute() {
-  if (currentRoute && currentRoute.startsWith(ROOT)) return currentRoute;
-  const navPath = window.$wujie?.props?.appSDK?.navigation?.get?.()?.path;
-  if (typeof navPath === "string" && navPath.length > 0) {
-    return ROOT + navPath.replace(/^\//, "");
-  }
-  return location.hash && location.hash.startsWith(ROOT) ? location.hash : ROOT;
-}
-function goRoute(targetHash) {
-  const next = targetHash && targetHash.startsWith(ROOT) ? targetHash : ROOT;
-  currentRoute = next;
-  const subPath = "/" + next.slice(ROOT.length);
-  const nav = window.$wujie?.props?.appSDK?.navigation;
-  if (nav?.request) {
-    nav.request({ target: "app", path: subPath }).catch((error) => notice(error.message));
-  } else if (location.hash !== next) {
-    location.hash = next;
-    return;
-  }
-  render();
-}
-async function render() {
-  const serial = ++renderID;
-  notice("加载中…");
-  $("head-actions").replaceChildren();
-  $("breadcrumb").hidden = true;
-  $("tabs").hidden = false;
-  $("page-title").textContent = "Midjourney";
-  try {
-    const [accounts, desktop, proxies] = await Promise.all([
-      api("accounts/search", "POST", {}),
-      api("desktop"),
-      api("proxies").catch(() => state.proxies),
-    ]);
-    if (serial !== renderID) return;
-    state.accounts = accounts.accounts;
-    state.desktop = desktop;
-    state.proxies = proxies;
-    const hash = getRoute();
-    if (!hash.startsWith(ROOT)) throw new Error("页面路径不存在");
-    const [path, query = ""] = hash.slice(ROOT.length).split("?");
-    state.filter = new URLSearchParams(query).get("account") || "";
-    if (state.filter && !/^(default|acct_[a-f0-9]{8})$/.test(state.filter))
-      throw new Error("账号筛选无效");
-    document
-      .querySelectorAll("#tabs a")
-      .forEach((a) =>
-        a.setAttribute("aria-current", a.hash === hash ? "page" : "false"),
-      );
-    if (!path) list();
-    else if (/^accounts\/(default|acct_[a-f0-9]{8})$/.test(path))
-      await detail(path.split("/")[1], serial);
-    else if (path === "calls" || path === "audit") await records(path, serial);
-    else if (path === "models") {
-      const data = await api("models");
-      if (serial !== renderID) return;
-      $("view").innerHTML =
-        '<section class="card"><h2>模型目录</h2>' +
-        data.capabilities
-          .map(
-            (c) =>
-              `<article><h3>${esc(c.model_id)}</h3><p>${esc(c.capability_id)} · ${esc(c.operation)} · ${esc(c.execution_state)}</p></article>`,
-          )
-          .join("") +
-        (data.capabilities.length ? "" : "<p>尚未配置模型目录</p>") +
-        "</section>";
-    } else throw new Error("页面路径不存在");
-    if (serial === renderID) notice("");
+    $("reconcile-dialog").close();
+    await render();
   } catch (e) {
-    if (serial === renderID) {
-      $("view").replaceChildren();
-      notice(e.message);
-    }
+    $("reconcile-error").textContent = e.message;
+  } finally {
+    if (save) save.disabled = false;
+  }
+};
+
+$("close-lightbox").onclick = () => $("lightbox-dialog").close();
+$("lightbox-dialog").addEventListener("click", (e) => {
+  if (e.target === $("lightbox-dialog")) $("lightbox-dialog").close();
+});
+
+/* ==================== STUDIO HOST THEME & LIFECYCLE ==================== */
+function hostTheme(raw) {
+  const theme = typeof raw === "string" ? raw : raw?.theme;
+  if (theme === "light" || theme === "dark") {
+    document.documentElement.dataset.theme = theme;
   }
 }
-// Only the same-origin Studio host controls theme. Never accept arbitrary origins.
-function hostTheme(theme) {
-  if (theme === "light" || theme === "dark")
-    document.documentElement.dataset.theme = theme;
-}
+
 try {
-  if (parent !== window)
+  if (parent !== window) {
     hostTheme(parent.document.documentElement.dataset.theme);
-} catch {}
+  }
+} catch {
+  // Cross-origin host frame uses SDK subscription instead.
+}
+
 window.addEventListener("message", (event) => {
   if (
     event.source === parent &&
     event.origin === location.origin &&
     event.data?.type === "theme"
-  )
+  ) {
     hostTheme(event.data.theme);
+  }
 });
+
 window.addEventListener("hashchange", () => {
-  if (location.hash && location.hash.startsWith(ROOT)) currentRoute = location.hash;
+  if (location.hash && location.hash.startsWith(ROOT)) {
+    currentRoute = location.hash;
+  }
   render();
 });
+
 const sdk = window.$wujie?.props?.appSDK;
 const host = window.$wujie?.props?.dashboardHost;
 const subscriptions = [];
-if (sdk?.theme?.subscribe) subscriptions.push(sdk.theme.subscribe(hostTheme));
-if (sdk?.navigation?.subscribe) subscriptions.push(sdk.navigation.subscribe(({path}) => {
-  const target = ROOT + String(path || "/").replace(/^\//, "");
-  if (currentRoute !== target) {
-    currentRoute = target;
-    render();
+
+if (sdk?.theme?.get) {
+  try {
+    hostTheme(sdk.theme.get());
+  } catch {
+    // Ignore if theme getter is unavailable.
   }
-}));
-document.addEventListener("click", (event) => {
-  const link = event.target.closest?.("a");
-  if (!link || !link.hash || !link.hash.startsWith(ROOT)) return;
-  event.preventDefault();
-  goRoute(link.hash);
-});
+}
+if (sdk?.theme?.subscribe) {
+  subscriptions.push(sdk.theme.subscribe(hostTheme));
+}
+if (sdk?.navigation?.subscribe) {
+  subscriptions.push(
+    sdk.navigation.subscribe(({ path }) => {
+      const target = ROOT + String(path || "/").replace(/^\//, "");
+      if (currentRoute !== target) {
+        currentRoute = target;
+        render();
+      }
+    }),
+  );
+}
+
 function syncHeight() {
   if (!host?.resize) return;
-  const h = Math.ceil(Math.max(document.documentElement.scrollHeight || 0, document.body?.scrollHeight || 0, 640));
+  if (state.page === "studio") {
+    const viewport = Math.max(window.innerHeight || 0, 680);
+    host.resize(viewport);
+    return;
+  }
+  const h = Math.ceil(
+    Math.max(
+      document.documentElement.scrollHeight || 0,
+      document.body?.scrollHeight || 0,
+      640,
+    ),
+  );
   host.resize(Math.min(Math.max(h, 0), 1000000));
 }
+
 if (typeof ResizeObserver === "function" && host?.resize) {
   const ro = new ResizeObserver(syncHeight);
   ro.observe(document.documentElement);
   subscriptions.push(() => ro.disconnect());
 }
-window.addEventListener("pagehide", () => subscriptions.forEach((unsubscribe) => unsubscribe?.()));
+
+window.addEventListener("pagehide", () => {
+  if (pollTimer) clearInterval(pollTimer);
+  subscriptions.forEach((unsubscribe) => unsubscribe?.());
+});
+
 Promise.resolve(render()).finally(() => {
   syncHeight();
   host?.ready?.();

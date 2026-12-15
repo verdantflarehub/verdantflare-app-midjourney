@@ -53,6 +53,10 @@ func WriteError(w http.ResponseWriter, err error, management bool) {
 	if account != "" {
 		detail["account_id"] = account
 	}
+	if management {
+		JSON(w, status, map[string]any{"schema_version": 1, "code": code, "error": detail})
+		return
+	}
 	JSON(w, status, map[string]any{"schema_version": 1, "error": detail})
 }
 

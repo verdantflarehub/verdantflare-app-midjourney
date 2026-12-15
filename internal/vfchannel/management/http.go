@@ -18,6 +18,7 @@ import (
 
 type API struct {
 	Store                 *store.Store
+	Root                  string
 	MaxSlots, MaxAccounts int
 	Proxy                 proxy.Policy
 	Probe                 func(context.Context, string) (any, error)
@@ -235,6 +236,7 @@ func (a *API) Handler(auth server.Auth) http.Handler {
 	a.extraRoutes(mux)
 	a.desktopRoutes(mux)
 	a.searchRoutes(mux)
+	a.workbenchRoutes(mux)
 	a.modelRoutes(mux)
 	dashboardRegistryRoutes(mux)
 	mux.Handle("/", dashboardHandler())

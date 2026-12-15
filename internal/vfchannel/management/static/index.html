@@ -1,68 +1,334 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="light">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <title>Midjourney · 会员渠道</title>
+    <title>Midjourney · 会员渠道工作台</title>
     <link rel="stylesheet" href="./dashboard.css" />
     <script src="./dashboard.js" defer></script>
   </head>
   <body>
-    <div class="shell">
-      <main class="main">
-        <nav
-          class="breadcrumb"
-          id="breadcrumb"
-          hidden
-          aria-label="应用内路径"
-        ></nav>
-        <header class="page-head">
-          <h1 id="page-title">Midjourney</h1>
-          <div class="actions" id="head-actions"></div>
-        </header>
-        <nav class="tabs" id="tabs">
-          <a href="#/apps/midjourney/">账号</a
-          ><a href="#/apps/midjourney/calls">调用记录</a
-          ><a href="#/apps/midjourney/audit">审计日志</a
-          ><a href="#/apps/midjourney/models">模型目录</a>
-        </nav>
-        <p id="notice" role="status" aria-live="polite"></p>
-        <section id="view"></section>
-      </main>
+    <div class="channel-app">
+      <header class="app-header">
+        <div class="app-title-group">
+          <h1 class="app-title">Midjourney</h1>
+          <span class="app-crumb" id="headerBreadcrumb">Midjourney / 创建与编辑</span>
+        </div>
+        <div class="header-right">
+          <p id="notice" class="notice-pill" role="status" aria-live="polite"></p>
+          <nav class="page-nav" role="tablist" aria-label="Midjourney 一级页面">
+            <button type="button" class="page-tab" id="navWorks" data-page="works">
+              我的作品 <span class="tab-badge num" id="worksCountBadge">0</span>
+            </button>
+            <button type="button" class="page-tab active" id="navStudio" data-page="studio">
+              创建与编辑
+            </button>
+            <button type="button" class="page-tab" id="navManage" data-page="manage">
+              渠道管理
+            </button>
+          </nav>
+        </div>
+      </header>
+
+      <section class="works-page" id="pageWorks" hidden>
+        <div class="works-toolbar">
+          <div class="bar-group">
+            <input
+              id="worksSearch"
+              class="input search-input"
+              type="search"
+              placeholder="搜索提示词或调用编号…"
+            />
+            <select id="worksModelFilter" class="select" aria-label="按模型筛选">
+              <option value="all">全部模型</option>
+              <option value="midjourney-v9">Midjourney v9</option>
+              <option value="midjourney-v8.2">Midjourney v8.2</option>
+              <option value="midjourney-niji-8">Midjourney Niji 8</option>
+            </select>
+            <select id="worksModeFilter" class="select" aria-label="按模式筛选">
+              <option value="all">全部模式</option>
+              <option value="generate">创建图像</option>
+              <option value="edit">编辑图像</option>
+            </select>
+            <select id="worksAcctFilter" class="select" aria-label="按账号筛选">
+              <option value="all">全部会员号</option>
+            </select>
+          </div>
+          <div class="bar-group">
+            <button type="button" class="btn" id="worksRefreshBtn">刷新</button>
+            <button type="button" class="btn primary" id="goStudioBtn">+ 创建 / 编辑图像</button>
+          </div>
+        </div>
+
+        <div class="status-row">
+          <div class="bar-group" id="statusChipBar">
+            <button type="button" class="status-chip active" data-st="all">全部 0</button>
+            <button type="button" class="status-chip" data-st="succeeded">已出图 0</button>
+            <button type="button" class="status-chip" data-st="running">进行中 0</button>
+            <button type="button" class="status-chip" data-st="failed">失败 0</button>
+          </div>
+          <span class="num muted-caption">仅展示经本 Midjourney 会员渠道产出的四宫格与精修成片</span>
+        </div>
+
+        <div class="works-grid" id="worksGrid"></div>
+      </section>
+
+      <section class="studio-workbench" id="pageStudio">
+        <aside class="create-rail">
+          <div class="rail-top">
+            <div class="rail-mode-tabs" role="tablist">
+              <button type="button" class="rail-mode-tab active" id="modeCreateBtn" data-mode="generate">
+                创建图像
+              </button>
+              <button type="button" class="rail-mode-tab" id="modeEditBtn" data-mode="edit">
+                编辑图像
+              </button>
+            </div>
+          </div>
+
+          <div class="rail-scroll">
+            <div class="model-card">
+              <div class="model-banner">
+                <div class="model-badge" id="bannerTitle">Midjourney v9 · 会员直连</div>
+                <div class="model-desc" id="bannerDesc">
+                  原生 4 候选并发成片，支持长段落场景叙事、Raw 摄影质感与深度推理自检
+                </div>
+              </div>
+              <div class="model-meta-row">
+                <select id="modelSelect" class="model-select-inline" aria-label="选择模型">
+                  <option value="midjourney-v9">Midjourney v9</option>
+                  <option value="midjourney-v8.2">Midjourney v8.2</option>
+                  <option value="midjourney-niji-8">Midjourney Niji 8</option>
+                </select>
+                <select id="accountSelect" class="model-select-inline" aria-label="选择会员槽位">
+                  <option value="">自动选号</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="rail-box">
+              <div class="rail-box-head">
+                <span class="rail-box-title" id="refTitle">参考垫图 (0/4 · 可选)</span>
+                <div class="inline-actions">
+                  <label class="text-action file-label">
+                    本地上传
+                    <input
+                      id="localFileInput"
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp"
+                      multiple
+                      hidden
+                    />
+                  </label>
+                  <button type="button" class="text-action" id="openHistoryDrawerBtn">从我的作品选入</button>
+                  <button type="button" class="text-action" id="clearRefsBtn" hidden>清空</button>
+                </div>
+              </div>
+              <div class="ref-tiles" id="refTiles"></div>
+              <div class="history-drawer" id="historyDrawer" hidden>
+                <div class="drawer-hint">点击本渠道已有成片加入参考槽（最多 4 张，支持粘贴剪贴板图片）：</div>
+                <div class="history-drawer-grid" id="historyDrawerGrid"></div>
+              </div>
+            </div>
+
+            <div class="prompt-box">
+              <div class="rail-box-head compact-head">
+                <span class="rail-box-title" id="promptTitle">提示词</span>
+                <button type="button" class="text-action" id="clearPromptBtn">清空</button>
+              </div>
+              <textarea
+                id="promptInput"
+                class="prompt-textarea"
+                maxlength="16000"
+                placeholder="输入画面构图、镜头焦段、人物神态与光影质感描述…"
+              ></textarea>
+              <div class="prompt-foot">
+                <div class="mention-chips" id="mentionChips"></div>
+                <span class="num" id="promptCount">0 / 16000</span>
+              </div>
+            </div>
+
+            <div class="param-card">
+              <div class="param-pills-row">
+                <button type="button" class="param-pill" id="pillRatio" data-pop="ratio">
+                  ▭ <span id="ratioLabel">16:9</span>
+                </button>
+                <button type="button" class="param-pill" id="pillSpeed" data-pop="speed">
+                  ⚡ <span id="speedLabel">Fast</span>
+                </button>
+                <button type="button" class="param-pill on" id="pillRaw">✦ Raw</button>
+                <button type="button" class="param-pill on" id="pillThinking">🧠 Thinking</button>
+                <button type="button" class="param-pill" id="pillAdv" data-pop="adv">⚙ 更多</button>
+              </div>
+
+              <div class="ratio-popover" id="popRatio" hidden>
+                <button type="button" class="ratio-mini" data-ratio="1:1">1:1</button>
+                <button type="button" class="ratio-mini active" data-ratio="16:9">16:9</button>
+                <button type="button" class="ratio-mini" data-ratio="9:16">9:16</button>
+                <button type="button" class="ratio-mini" data-ratio="4:3">4:3</button>
+                <button type="button" class="ratio-mini" data-ratio="3:4">3:4</button>
+                <button type="button" class="ratio-mini" data-ratio="3:2">3:2</button>
+                <button type="button" class="ratio-mini" data-ratio="2:3">2:3</button>
+              </div>
+
+              <div class="speed-popover" id="popSpeed" hidden>
+                <button type="button" class="ratio-mini" data-speed="relax">Relax 慢速</button>
+                <button type="button" class="ratio-mini active" data-speed="fast">Fast 标准</button>
+                <button type="button" class="ratio-mini" data-speed="turbo">Turbo 极速</button>
+              </div>
+
+              <div class="adv-popover" id="popAdv" hidden>
+                <div class="adv-grid-3">
+                  <div>
+                    <div class="mini-label">风格化 (--s)</div>
+                    <input id="stylizeInput" class="mini-input num" type="number" min="0" max="1000" value="150" />
+                  </div>
+                  <div>
+                    <div class="mini-label">奇异度 (--w)</div>
+                    <input id="weirdInput" class="mini-input num" type="number" min="0" max="3000" value="0" />
+                  </div>
+                  <div>
+                    <div class="mini-label">多样性 (--c)</div>
+                    <input id="chaosInput" class="mini-input num" type="number" min="0" max="100" value="0" />
+                  </div>
+                </div>
+                <div class="adv-grid-2-1">
+                  <div>
+                    <div class="mini-label">风格参考 (--sref)</div>
+                    <input id="srefInput" class="mini-input num" type="text" placeholder="风格码、random 或 https://" />
+                  </div>
+                  <div>
+                    <div class="mini-label">权重 (--sw)</div>
+                    <input id="swInput" class="mini-input num" type="number" min="0" max="1000" value="100" />
+                  </div>
+                </div>
+                <div class="adv-grid-2">
+                  <div>
+                    <div class="mini-label">反向排除 (--no)</div>
+                    <input id="negInput" class="mini-input" type="text" placeholder="文字, 水印, 模糊" />
+                  </div>
+                  <div>
+                    <div class="mini-label">个性化 (--p)</div>
+                    <input id="pInput" class="mini-input num" type="text" placeholder="可选个性化码" />
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="rail-footer">
+            <button type="button" class="generate-cta" id="submitBtn">生成 4 候选图像</button>
+          </div>
+        </aside>
+
+        <div class="studio-stage-pane">
+          <div class="stage-topbar">
+            <div class="stage-meta-group">
+              <strong class="stage-heading">输出结果</strong>
+              <span class="num muted-caption" id="stageMeta">等待选择或提交创作任务</span>
+            </div>
+            <div class="bar-group">
+              <div class="stage-view-switch">
+                <button type="button" class="stage-view-btn active" id="viewQuadBtn" data-sview="quad">
+                  4 宫格候选
+                </button>
+                <button type="button" class="stage-view-btn" id="viewSingleBtn" data-sview="single">
+                  单张大图 (#<span id="selCellNum">1</span>)
+                </button>
+              </div>
+              <button type="button" class="btn" id="editCurrentCellBtn" disabled>
+                ✎ 以候选 #<span id="editCellNum">1</span> 继续编辑
+              </button>
+              <button type="button" class="btn" id="downloadCellBtn" disabled>↓ 下载原图</button>
+            </div>
+          </div>
+
+          <div class="stage-canvas-box" id="stageCanvasBox">
+            <div class="stage-empty" id="stageEmptyState">
+              <div class="stage-empty-title">准备就绪</div>
+              <div class="stage-empty-sub">在左侧配置模型与提示词后点击生成，或从底部胶片条 / 我的作品载入历史成片</div>
+            </div>
+            <div class="candidate-quad" id="quadBox" hidden></div>
+            <img id="singleStageImg" class="stage-single-img" hidden alt="选中候选大图" />
+          </div>
+
+          <div class="session-strip-bar">
+            <div class="filmstrip-group">
+              <span class="filmstrip-label">最近生成切换</span>
+              <div class="filmstrip-items" id="filmstrip"></div>
+            </div>
+            <button type="button" class="text-action accent-link" id="jumpWorksBtn">
+              前往我的作品查看全部 →
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <section class="manage-page" id="pageManage" hidden>
+        <div class="manage-wrap" id="manageView"></div>
+      </section>
     </div>
+
     <dialog id="acct-dialog">
-      <form id="account-form">
-        <h3 id="dlg-title">新增账号</h3>
-        <label class="field"
-          >账号名称<input id="f-label" required maxlength="200"
-        /></label>
-        <label class="field"
-          >调度优先级<input
-            id="f-priority"
-            type="number"
-            min="1"
-            max="999"
-            value="100"
-            required
-        /></label>
-        <label class="field"
-          >独立出口代理<input
-            id="f-proxy"
-            placeholder="留空使用默认出口"
-          /><small>编辑出口请进入账号详情，先暂停且结清未决任务。</small></label
-        >
-        <label class="field"
-          >启用状态<select id="f-enabled">
+      <form id="account-form" class="dialog-form">
+        <h3 id="dlg-title">新增会员账号</h3>
+        <label class="field">
+          <span>账号名称</span>
+          <input id="f-label" required maxlength="200" placeholder="例如：主会员号 Pro-01" />
+        </label>
+        <label class="field">
+          <span>调度优先级</span>
+          <input id="f-priority" type="number" min="1" max="999" value="100" required />
+        </label>
+        <label class="field">
+          <span>独立出口代理</span>
+          <input id="f-proxy" placeholder="留空使用默认出口" />
+          <small>编辑既有账号出口请进入账号详情，先暂停队列并结清未决任务。</small>
+        </label>
+        <label class="field">
+          <span>启用状态</span>
+          <select id="f-enabled">
             <option value="true">启用</option>
             <option value="false">停用</option>
-          </select></label
-        >
-        <div class="actions">
-          <button class="btn" type="button" id="cancel-dialog">取消</button
-          ><button class="btn primary" type="submit">保存</button>
+          </select>
+        </label>
+        <div class="bar-group dialog-actions">
+          <button class="btn" type="button" id="cancel-dialog">取消</button>
+          <button class="btn primary" type="submit">保存</button>
         </div>
-        <p id="dialog-error" role="alert"></p>
+        <p id="dialog-error" class="error-text" role="alert"></p>
       </form>
+    </dialog>
+
+    <dialog id="reconcile-dialog">
+      <form id="reconcile-form" class="dialog-form">
+        <h3>人工核对未决调用</h3>
+        <p class="muted-caption" id="reconcile-call-meta"></p>
+        <label class="field">
+          <span>对账结论</span>
+          <select id="r-action">
+            <option value="bind_job">绑定已确认的远端任务 ID</option>
+            <option value="confirm_failed">确认未受理并关闭为失败</option>
+            <option value="allow_resubmit">确认未受理并允许重提</option>
+          </select>
+        </label>
+        <label class="field" id="r-job-wrap">
+          <span>远端任务 ID</span>
+          <input id="r-job" placeholder="输入账号历史中核实的任务 UUID" />
+        </label>
+        <div class="bar-group dialog-actions">
+          <button class="btn" type="button" id="cancel-reconcile">取消</button>
+          <button class="btn primary" type="submit">确认提交</button>
+        </div>
+        <p id="reconcile-error" class="error-text" role="alert"></p>
+      </form>
+    </dialog>
+
+    <dialog id="lightbox-dialog" class="lightbox-dialog">
+      <div class="lightbox-body">
+        <img id="lightbox-img" class="lightbox-img" alt="高清预览" />
+        <button type="button" class="btn lightbox-close" id="close-lightbox">关闭预览</button>
+      </div>
     </dialog>
   </body>
 </html>
