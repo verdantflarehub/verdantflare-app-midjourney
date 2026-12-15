@@ -89,7 +89,16 @@ func Load(path, validation string) (*Catalog, error) {
 	return &c, nil
 }
 func executable(c Capability) bool {
-	return c.Operation == "image.generate" && ((c.ID == "mj.v9.generate" && c.Model == "midjourney-v9") || (c.ID == "mj.v8_2.generate" && c.Model == "midjourney-v8.2") || (c.ID == "mj.niji_8.generate" && c.Model == "midjourney-niji-8"))
+	if c.Operation == "image.generate" {
+		return (c.ID == "mj.v9.generate" && c.Model == "midjourney-v9") ||
+			(c.ID == "mj.v8_2.generate" && c.Model == "midjourney-v8.2") ||
+			(c.ID == "mj.niji_8.generate" && c.Model == "midjourney-niji-8")
+	}
+	if c.Operation == "image.edit" {
+		return (c.ID == "mj.v8_2.edit" && c.Model == "midjourney-v8.2") ||
+			(c.ID == "mj.niji_8.edit" && c.Model == "midjourney-niji-8")
+	}
+	return false
 }
 func (c *Catalog) Gate(t *store.Tx, r server.Request) error {
 	denied := func() error { return &server.Error{Code: "capability_not_supported", Status: 422} }
@@ -97,7 +106,7 @@ func (c *Catalog) Gate(t *store.Tx, r server.Request) error {
 		if cap.ID != r.Capability || cap.Model != r.Model {
 			continue
 		}
-		if !executable(cap) || len(r.Inputs) > 0 {
+		if !executable(cap) || len(r.Inputs) > 4 || (cap.Operation == "image.edit" && len(r.Inputs) < 1) {
 			return denied()
 		}
 		if cap.State == "enabled" {

@@ -79,4 +79,21 @@ func TestValidationQuotaConcurrentAndRestart(t *testing.T) {
 	if err = db.Write(context.Background(), func(tx *store.Tx) error { return v9Cat.Gate(tx, v9Req) }); err != nil {
 		t.Fatal("v9 gate rejected:", err)
 	}
+
+	editCat := Catalog{Capabilities: []Capability{
+		{ID: "mj.v8_2.edit", Model: "midjourney-v8.2", Operation: "image.edit", State: "enabled"},
+		{ID: "mj.niji_8.edit", Model: "midjourney-niji-8", Operation: "image.edit", State: "enabled"},
+	}}
+	if !executable(editCat.Capabilities[0]) || !executable(editCat.Capabilities[1]) {
+		t.Fatal("edit capabilities must be executable")
+	}
+	editReq := server.Request{Capability: "mj.v8_2.edit", Model: "midjourney-v8.2", Inputs: []server.Input{{Role: "source", Ordinal: 0}}}
+	if err = db.Write(context.Background(), func(tx *store.Tx) error { return editCat.Gate(tx, editReq) }); err != nil {
+		t.Fatal("enabled edit with input rejected:", err)
+	}
+	if err = db.Write(context.Background(), func(tx *store.Tx) error {
+		return editCat.Gate(tx, server.Request{Capability: "mj.v8_2.edit", Model: "midjourney-v8.2"})
+	}); err == nil {
+		t.Fatal("edit without inputs must be rejected")
+	}
 }
