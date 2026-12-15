@@ -100,6 +100,7 @@ const state = {
   selectedCellIdx: 0,
   stageView: "quad",
   submitting: false,
+  imageMcpSsot: true,
 };
 
 const mediaCache = new Map();
@@ -580,8 +581,10 @@ function syncRailUI() {
   $("refTitle").textContent = `编辑参考图 (${state.studioRefs.length}/4)`;
   $("promptTitle").textContent = isEdit ? "编辑指令" : "提示词";
   const submitBtn = $("submitBtn");
-  submitBtn.disabled = state.submitting;
-  if (state.submitting) {
+  submitBtn.disabled = state.submitting || !state.imageMcpSsot;
+  if (!state.imageMcpSsot) {
+    submitBtn.textContent = "Image MCP 未就绪，已禁止直连提交";
+  } else if (state.submitting) {
     submitBtn.innerHTML = `<span class="btn-spinner" aria-hidden="true"></span><span>正在提交创作任务…</span>`;
   } else {
     submitBtn.textContent = isEdit ? "生成 4 候选编辑图像" : "生成 4 候选图像";
@@ -1091,6 +1094,10 @@ async function submitStudioTask() {
     const msg = "编辑图像模式需要至少添加 1 张参考底图";
     notice(msg);
     showSubmitFeedback(msg, "", false);
+    return;
+  }
+  if (!state.imageMcpSsot) {
+    notice("Image MCP SSOT 未就绪，已禁止绕过 Image MCP 直连提交。", true);
     return;
   }
   state.submitting = true;
@@ -1917,6 +1924,7 @@ async function render() {
     state.accounts = accountsDoc.accounts || [];
     state.maxSlots = accountsDoc.max_active_slots || 4;
     state.maxAccounts = accountsDoc.max_accounts || 16;
+    state.imageMcpSsot = accountsDoc.image_mcp_ssot !== false;
     state.desktop = desktopDoc || {};
     state.proxies = proxiesDoc;
     state.calls = Array.isArray(callsDoc.items) ? callsDoc.items : [];

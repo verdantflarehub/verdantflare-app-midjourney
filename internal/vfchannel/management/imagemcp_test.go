@@ -553,3 +553,34 @@ func TestImageMCPSSOTSearchMediaCleanupInputsAndSubmit(t *testing.T) {
 
 	_ = bytes.MinRead
 }
+
+func TestSubmitFailClosedWithoutImageMCP(t *testing.T) {
+	a, h, _ := workbenchFixture(t)
+	a.AllowLocalSubmitFallback = false
+	a.ImageMCPURL = ""
+
+	wAcc := invoke(h, "POST", "/v1/accounts/search", `{}`)
+	if wAcc.Code != 200 {
+		t.Fatalf("accounts/search failed: %d %s", wAcc.Code, wAcc.Body.String())
+	}
+	var accDoc struct {
+		ImageMCPSSOT bool `json:"image_mcp_ssot"`
+	}
+	if err := json.Unmarshal(wAcc.Body.Bytes(), &accDoc); err != nil {
+		t.Fatal(err)
+	}
+	if accDoc.ImageMCPSSOT {
+		t.Fatalf("expected image_mcp_ssot=false when ImageMCPURL is empty")
+	}
+
+	wSub := invoke(h, "POST", "/v1/calls/submit", `{"operation_id":"op_fail_closed","model_id":"midjourney-v9","mode":"generate","prompt":"must not bypass image mcp","params":{"speed":"fast"}}`)
+	expectTopLevelErrorCode(t, wSub.Code, wSub.Body.Bytes(), 503, "IMAGE_MCP_REQUIRED")
+
+	var cnt int
+	if err := a.Store.DB.QueryRow(`SELECT count(*) FROM calls`).Scan(&cnt); err != nil {
+		t.Fatal(err)
+	}
+	if cnt != 0 {
+		t.Fatalf("expected 0 local calls when fail-closed, got %d", cnt)
+	}
+}

@@ -29,9 +29,10 @@ type API struct {
 	Worker                func(string) (server.Worker, error)
 	Focus                 *desktop.Focuser
 	SlotState             func(string) string
-	ImageMCPURL           string
-	ImageMCPToken         string
-	ImageMCPClient        *http.Client
+	ImageMCPURL              string
+	ImageMCPToken            string
+	ImageMCPClient           *http.Client
+	AllowLocalSubmitFallback bool
 }
 type mutation struct {
 	Operation string          `json:"operation_id"`
@@ -65,7 +66,7 @@ func (a *API) Handler(auth server.Auth) http.Handler {
 			a.writeMutationError(w, r, e, r.PathValue("id"))
 			return
 		}
-		server.JSON(w, 200, map[string]any{"schema_version": 1, "accounts": a.accountViews(r.Context(), all), "max_active_slots": a.MaxSlots, "max_accounts": a.MaxAccounts})
+		server.JSON(w, 200, map[string]any{"schema_version": 1, "accounts": a.accountViews(r.Context(), all), "max_active_slots": a.MaxSlots, "max_accounts": a.MaxAccounts, "image_mcp_ssot": a.imageMCPEnabled()})
 	})
 	mux.HandleFunc("GET /v1/accounts/{id}", func(w http.ResponseWriter, r *http.Request) {
 		var v store.Account

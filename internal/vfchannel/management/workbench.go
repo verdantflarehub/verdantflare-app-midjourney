@@ -704,6 +704,10 @@ func (a *API) workbenchRoutes(mux *http.ServeMux) {
 			server.WriteError(w, &server.Error{Code: "INVALID_FIELD", Status: 422}, true)
 			return
 		}
+		if !a.imageMCPEnabled() && !a.AllowLocalSubmitFallback {
+			server.WriteError(w, &server.Error{Code: "IMAGE_MCP_REQUIRED", Status: 503}, true)
+			return
+		}
 		if !a.imageMCPEnabled() && a.Service == nil {
 			server.WriteError(w, &server.Error{Code: "CHANNEL_UNAVAILABLE", Status: 409}, true)
 			return
@@ -772,6 +776,10 @@ func (a *API) workbenchRoutes(mux *http.ServeMux) {
 
 		if a.imageMCPEnabled() {
 			a.handleImageMCPSubmit(w, r, opID, req.ProjectID, req.AccountID, modelID, mode, prompt, capabilityID, req.Params, req.InputIDs, req.Inputs)
+			return
+		}
+		if !a.AllowLocalSubmitFallback {
+			server.WriteError(w, &server.Error{Code: "IMAGE_MCP_REQUIRED", Status: 503}, true)
 			return
 		}
 

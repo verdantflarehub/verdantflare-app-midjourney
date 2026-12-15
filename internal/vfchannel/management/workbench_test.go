@@ -58,13 +58,14 @@ func workbenchFixture(t *testing.T) (*API, http.Handler, string) {
 		Catalog:   cat.Document,
 	}
 	a := &API{
-		Store:       db,
-		Root:        root,
-		MaxSlots:    4,
-		MaxAccounts: 16,
-		Proxy:       proxy.Policy{Default: "http://proxy.svc.cluster.local:1080", Hosts: []string{"proxy.svc.cluster.local"}, MinPort: 1080, MaxPort: 1099},
-		Service:     svc,
-		SlotState:   func(string) string { return "ready" },
+		Store:                    db,
+		Root:                     root,
+		MaxSlots:                 4,
+		MaxAccounts:              16,
+		Proxy:                    proxy.Policy{Default: "http://proxy.svc.cluster.local:1080", Hosts: []string{"proxy.svc.cluster.local"}, MinPort: 1080, MaxPort: 1099},
+		Service:                  svc,
+		SlotState:                func(string) string { return "ready" },
+		AllowLocalSubmitFallback: true,
 	}
 	h := a.Handler(server.Auth{Management: "manage", Runtime: "runtime", Internal: "internal", Organization: "org"})
 	return a, h, root
