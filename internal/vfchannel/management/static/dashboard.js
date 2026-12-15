@@ -542,9 +542,11 @@ function syncRailUI() {
   $("bannerDesc").textContent = isEdit
     ? "支持 1–4 张参考图同构图指令精修与材质光影替换，自动锁定当前会员槽位"
     : "原生 4 候选并发成片，支持长段落场景叙事、Raw 摄影质感与深度推理自检";
-  $("refTitle").textContent = isEdit
-    ? `编辑参考图 (${state.studioRefs.length}/4)`
-    : `参考垫图 (${state.studioRefs.length}/4 · 可选)`;
+  $("refBox").hidden = !isEdit;
+  if (!isEdit) {
+    $("historyDrawer").hidden = true;
+  }
+  $("refTitle").textContent = `编辑参考图 (${state.studioRefs.length}/4)`;
   $("promptTitle").textContent = isEdit ? "编辑指令" : "提示词";
   const submitBtn = $("submitBtn");
   submitBtn.disabled = state.submitting;
@@ -553,37 +555,42 @@ function syncRailUI() {
   } else {
     submitBtn.textContent = isEdit ? "生成 4 候选编辑图像" : "生成 4 候选图像";
   }
-  $("clearRefsBtn").hidden = state.studioRefs.length === 0;
+  $("clearRefsBtn").hidden = !isEdit || state.studioRefs.length === 0;
 
-  const tiles = [];
-  if (state.studioRefs.length < 4) {
-    tiles.push(
-      `<button type="button" class="ref-tile add-tile" id="tileAddBtn" title="上传或从作品选入参考图">＋</button>`,
-    );
-  }
-  state.studioRefs.forEach((ref, i) => {
-    const tag = isEdit && i === 0 ? "@底图" : `@图片${i + 1}`;
-    const imgAttrs = ref.preview
-      ? `src="${esc(ref.preview)}"`
-      : ref.mediaCallId
-        ? `data-media-call="${esc(ref.mediaCallId)}" data-media-kind="${esc(ref.mediaKind || "output")}" data-media-idx="${esc(ref.mediaIdx ?? 1)}" data-media-thumb="1"`
-        : "";
-    tiles.push(`<div class="ref-tile">
-      <img ${imgAttrs} alt="${esc(tag)}" />
-      <span class="ref-tag-badge">${esc(tag)}</span>
-      <button type="button" class="ref-del" data-del-ref="${i}" title="移除">×</button>
-    </div>`);
-  });
   const refTiles = $("refTiles");
-  refTiles.innerHTML = tiles.join("");
-  hydrateLazyImages(refTiles);
+  if (isEdit) {
+    const tiles = [];
+    if (state.studioRefs.length < 4) {
+      tiles.push(
+        `<button type="button" class="ref-tile add-tile" id="tileAddBtn" title="上传或从作品选入参考图">＋</button>`,
+      );
+    }
+    state.studioRefs.forEach((ref, i) => {
+      const tag = i === 0 ? "@底图" : `@图片${i + 1}`;
+      const imgAttrs = ref.preview
+        ? `src="${esc(ref.preview)}"`
+        : ref.mediaCallId
+          ? `data-media-call="${esc(ref.mediaCallId)}" data-media-kind="${esc(ref.mediaKind || "output")}" data-media-idx="${esc(ref.mediaIdx ?? 1)}" data-media-thumb="1"`
+          : "";
+      tiles.push(`<div class="ref-tile">
+        <img ${imgAttrs} alt="${esc(tag)}" />
+        <span class="ref-tag-badge">${esc(tag)}</span>
+        <button type="button" class="ref-del" data-del-ref="${i}" title="移除">×</button>
+      </div>`);
+    });
+    refTiles.innerHTML = tiles.join("");
+    hydrateLazyImages(refTiles);
 
-  $("mentionChips").innerHTML = state.studioRefs
-    .map((_, i) => {
-      const tag = isEdit && i === 0 ? "@底图" : `@图片${i + 1}`;
-      return `<button type="button" class="mention-chip" data-mention="${esc(tag)}">+ ${esc(tag)}</button>`;
-    })
-    .join("");
+    $("mentionChips").innerHTML = state.studioRefs
+      .map((_, i) => {
+        const tag = i === 0 ? "@底图" : `@图片${i + 1}`;
+        return `<button type="button" class="mention-chip" data-mention="${esc(tag)}">+ ${esc(tag)}</button>`;
+      })
+      .join("");
+  } else {
+    refTiles.innerHTML = "";
+    $("mentionChips").innerHTML = "";
+  }
 
   const completedWorks = state.calls.filter(
     (x) => x.call.state === "succeeded" && (x.call.outputs?.length || 0) > 0,
@@ -759,14 +766,18 @@ function hydrateFromTask(item) {
   $("negInput").value = p.no ?? "";
   $("pInput").value = p.personalize ?? "";
 
+  showSubmitFeedback("");
   const inputs = Array.isArray(item.inputs) ? item.inputs : [];
-  state.studioRefs = inputs.slice(0, 4).map((inp) => ({
-    type: "call_input",
-    mediaCallId: item.call.call_id,
-    mediaKind: "input",
-    mediaIdx: inp.ordinal,
-    preview: mediaCache.get(mediaKey(item.call.call_id, "input", inp.ordinal, true)) || "",
-  }));
+  state.studioRefs =
+    state.studioMode === "edit"
+      ? inputs.slice(0, 4).map((inp) => ({
+          type: "call_input",
+          mediaCallId: item.call.call_id,
+          mediaKind: "input",
+          mediaIdx: inp.ordinal,
+          preview: mediaCache.get(mediaKey(item.call.call_id, "input", inp.ordinal, true)) || "",
+        }))
+      : [];
 
   syncRailUI();
   renderStage();
@@ -892,8 +903,10 @@ async function submitStudioTask() {
   notice("正在提交创作任务…");
   try {
     const inputs = [];
-    for (const ref of state.studioRefs) {
-      inputs.push(await resolveInputRefForSubmit(ref));
+    if (state.studioMode === "edit") {
+      for (const ref of state.studioRefs) {
+        inputs.push(await resolveInputRefForSubmit(ref));
+      }
     }
     const stylize = Number($("stylizeInput").value || 0);
     const weird = Number($("weirdInput").value || 0);
@@ -2018,7 +2031,7 @@ document.addEventListener("dblclick", (e) => {
 });
 
 document.addEventListener("paste", (e) => {
-  if (state.page !== "studio") return;
+  if (state.page !== "studio" || state.studioMode !== "edit") return;
   const items = Array.from(e.clipboardData?.items || []);
   const files = items
     .filter((it) => it.kind === "file" && it.type.startsWith("image/"))
