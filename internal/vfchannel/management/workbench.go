@@ -389,20 +389,22 @@ type submitInputItem struct {
 }
 
 type submitParamsPayload struct {
-	AspectRatio string `json:"aspect_ratio"`
-	Speed       string `json:"speed"`
-	Raw         bool   `json:"raw"`
-	Thinking    bool   `json:"thinking"`
-	HD          bool   `json:"hd"`
-	Stealth     bool   `json:"stealth"`
-	Seed        *int   `json:"seed"`
-	Stylize     *int   `json:"stylize"`
-	Weird       *int   `json:"weird"`
-	Chaos       *int   `json:"chaos"`
-	Sref        string `json:"sref"`
-	Sw          *int   `json:"sw"`
-	No          string `json:"no"`
-	Personalize string `json:"personalize"`
+	SelectedModel string   `json:"-"`
+	IW            *float64 `json:"iw"`
+	AspectRatio   string   `json:"aspect_ratio"`
+	Speed         string   `json:"speed"`
+	Raw           bool     `json:"raw"`
+	Thinking      bool     `json:"thinking"`
+	HD            bool     `json:"hd"`
+	Stealth       bool     `json:"stealth"`
+	Seed          *int     `json:"seed"`
+	Stylize       *int     `json:"stylize"`
+	Weird         *int     `json:"weird"`
+	Chaos         *int     `json:"chaos"`
+	Sref          string   `json:"sref"`
+	Sw            *int     `json:"sw"`
+	No            string   `json:"no"`
+	Personalize   string   `json:"personalize"`
 }
 
 func (a *API) workbenchRoutes(mux *http.ServeMux) {
@@ -690,15 +692,16 @@ func (a *API) workbenchRoutes(mux *http.ServeMux) {
 
 	mux.HandleFunc("POST /v1/calls/submit", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
-			OperationID string              `json:"operation_id"`
-			ProjectID   string              `json:"project_id"`
-			AccountID   string              `json:"account_id"`
-			ModelID     string              `json:"model_id"`
-			Mode        string              `json:"mode"`
-			Prompt      string              `json:"prompt"`
-			Params      submitParamsPayload `json:"params"`
-			InputIDs    []string            `json:"input_ids"`
-			Inputs      []submitInputItem   `json:"inputs"`
+			OperationID   string              `json:"operation_id"`
+			ProjectID     string              `json:"project_id"`
+			AccountID     string              `json:"account_id"`
+			ModelID       string              `json:"model_id"`
+			SelectedModel string              `json:"selected_model"`
+			Mode          string              `json:"mode"`
+			Prompt        string              `json:"prompt"`
+			Params        submitParamsPayload `json:"params"`
+			InputIDs      []string            `json:"input_ids"`
+			Inputs        []submitInputItem   `json:"inputs"`
 		}
 		if decode(w, r, 1<<20, &req) != nil {
 			server.WriteError(w, &server.Error{Code: "INVALID_FIELD", Status: 422}, true)
@@ -752,7 +755,12 @@ func (a *API) workbenchRoutes(mux *http.ServeMux) {
 			server.WriteError(w, &server.Error{Code: "INVALID_FIELD", Status: 422}, true)
 			return
 		}
-		if req.Params.Thinking && modelID != "midjourney-v9" {
+		req.Params.SelectedModel = req.SelectedModel
+		if req.SelectedModel != "" && req.SelectedModel != modelID && !(mode == "edit" && req.SelectedModel == "midjourney-v9" && modelID == "midjourney-v8.2") {
+			server.WriteError(w, &server.Error{Code: "INVALID_FIELD", Status: 422}, true)
+			return
+		}
+		if req.Params.IW != nil || req.Params.Thinking && modelID != "midjourney-v9" {
 			server.WriteError(w, &server.Error{Code: "UNSUPPORTED_PARAMETER", Status: 422}, true)
 			return
 		}

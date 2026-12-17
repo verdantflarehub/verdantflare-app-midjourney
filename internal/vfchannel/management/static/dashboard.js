@@ -542,21 +542,8 @@ function syncRailUI() {
   $("modeCreateBtn").classList.toggle("active", !isEdit);
   $("modeEditBtn").classList.toggle("active", isEdit);
 
-  const sel = $("modelSelect");
-  const optV9 = sel.querySelector('option[value="midjourney-v9"]');
-  if (isEdit) {
-    optV9.disabled = true;
-    optV9.textContent = "Midjourney v9（官方暂无原生 Edit）";
-    if (state.selectedModel === "midjourney-v9") {
-      state.selectedModel = "midjourney-v8.2";
-    }
-  } else {
-    optV9.disabled = false;
-    optV9.textContent = "Midjourney v9";
-  }
-  sel.value = state.selectedModel;
-
-  const isV9 = state.selectedModel === "midjourney-v9";
+  document.getElementById("modelSelect").value = state.selectedModel;
+  const isV9 = library.render();
   $("pillThinking").hidden = !isV9;
   $("pillThinking").classList.toggle("on", isV9 && state.thinkingOn);
   $("pillRaw").classList.toggle("on", state.rawOn);
@@ -570,10 +557,6 @@ function syncRailUI() {
     b.classList.toggle("active", b.dataset.speed === state.selectedSpeed);
   });
 
-  $("bannerTitle").textContent = `${fullModelName(state.selectedModel)} · 会员直连`;
-  $("bannerDesc").textContent = isEdit
-    ? "支持 1–4 张参考图同构图指令精修与材质光影替换，自动锁定当前会员槽位"
-    : "原生 4 候选并发成片，支持长段落场景叙事、Raw 摄影质感与深度推理自检";
   $("refBox").hidden = !isEdit;
   if (!isEdit) {
     $("historyDrawer").hidden = true;
@@ -600,7 +583,7 @@ function syncRailUI() {
       );
     }
     state.studioRefs.forEach((ref, i) => {
-      const tag = i === 0 ? "@底图" : `@图片${i + 1}`;
+      const tag = i === 0 && library.original() ? "@底图" : `@图片${i + 1}`;
       const artAttr = ref.artifactId ? ` data-media-artifact="${esc(ref.artifactId)}"` : "";
       const imgAttrs = ref.preview
         ? `src="${esc(ref.preview)}"`
@@ -618,7 +601,7 @@ function syncRailUI() {
 
     $("mentionChips").innerHTML = state.studioRefs
       .map((_, i) => {
-        const tag = i === 0 ? "@底图" : `@图片${i + 1}`;
+        const tag = i === 0 && library.original() ? "@底图" : `@图片${i + 1}`;
         return `<button type="button" class="mention-chip" data-mention="${esc(tag)}">+ ${esc(tag)}</button>`;
       })
       .join("");
@@ -909,9 +892,8 @@ function hydrateFromTask(item) {
   const p = item.params || {};
   state.studioMode = p.mode === "edit" ? "edit" : "generate";
   state.selectedModel = item.model_id || "midjourney-v9";
-  if (state.studioMode === "edit" && state.selectedModel === "midjourney-v9") {
-    state.selectedModel = "midjourney-v8.2";
-  }
+  library.restore(state.studioMode === "edit",p);
+  state.selectedModel = p.selected_model || state.selectedModel;
   state.selectedRatio = p.aspect_ratio || "1:1";
   state.selectedSpeed = String(item.speed || p.speed || "fast").toLowerCase();
   state.rawOn = Boolean(p.raw);
@@ -935,6 +917,7 @@ function hydrateFromTask(item) {
 
   showSubmitFeedback("");
   const inputs = Array.isArray(item.inputs) ? item.inputs : [];
+  if (inputs.length) state.studioMode = "edit";
   state.studioRefs =
     state.studioMode === "edit"
       ? inputs.slice(0, 4).map((inp, idx) => {
@@ -1090,6 +1073,9 @@ async function submitStudioTask() {
     showSubmitFeedback(msg, "UNSUPPORTED_PARAMETER", true);
     return;
   }
+  let execution;
+  try { execution = library.route(); }
+  catch (error) { notice(error.message); showSubmitFeedback(error.message, "UNSUPPORTED_PARAMETER", true); return; }
   if (state.studioMode === "edit" && state.studioRefs.length < 1) {
     const msg = "编辑图像模式需要至少添加 1 张参考底图";
     notice(msg);
@@ -1122,7 +1108,7 @@ async function submitStudioTask() {
       aspect_ratio: state.selectedRatio,
       speed: state.selectedSpeed,
       raw: state.rawOn,
-      thinking: state.selectedModel === "midjourney-v9" && state.thinkingOn,
+      thinking: execution.model === "midjourney-v9" && state.thinkingOn,
       stylize,
     };
     if (weird > 0) params.weird = weird;
@@ -1133,14 +1119,16 @@ async function submitStudioTask() {
     }
     if (no) params.no = no;
     if (personalize) params.personalize = personalize;
+    Object.assign(params,execution.params);
 
     const projectId = ($("projectIdInput")?.value || state.defaultProjectId || "").trim();
     const res = await api("calls/submit", "POST", {
       operation_id: crypto.randomUUID(),
       ...(projectId ? { project_id: projectId } : {}),
       account_id: $("accountSelect").value || "",
-      model_id: state.selectedModel,
-      mode: state.studioMode,
+      model_id: execution.model,
+      selected_model: state.selectedModel,
+      mode: execution.action,
       prompt,
       params,
       inputs,
@@ -1878,7 +1866,9 @@ async function refreshCallsOnly() {
   syncDefaultProjectId(res);
   const firstStudio = state.calls.find(isStudioStripItem);
   if (!state.activeTaskId && firstStudio) {
-    hydrateFromTask(firstStudio);
+    state.activeTaskId = firstStudio.call.call_id;
+      syncRailUI();
+      renderStage();
   } else {
     syncRailUI();
     renderStage();
@@ -1937,7 +1927,9 @@ async function render() {
       initialHydrated = true;
       const firstStudio = state.calls.find(isStudioStripItem);
       if (firstStudio) {
-        hydrateFromTask(firstStudio);
+        state.activeTaskId = firstStudio.call.call_id;
+      syncRailUI();
+      renderStage();
       } else {
         syncRailUI();
         renderStage();
@@ -2020,25 +2012,6 @@ document.addEventListener("click", (e) => {
   const modeBtn = e.target.closest("[data-mode]");
   if (modeBtn) {
     state.studioMode = modeBtn.dataset.mode;
-    if (state.studioMode === "edit" && state.studioRefs.length === 0) {
-      const cur = activeTask();
-      if (cur && cur.call.state === "succeeded" && (cur.call.outputs?.length || 0) > 0) {
-        const idx = state.selectedCellIdx + 1;
-        const artId = candidateArtifactId(cur, idx);
-        state.studioRefs = [
-          {
-            type: "work",
-            artifactId: artId,
-            sourceCallId: cur.call.call_id,
-            outputIdx: idx,
-            mediaCallId: cur.call.call_id,
-            mediaKind: "output",
-            mediaIdx: idx,
-            preview: mediaCache.get(mediaKey(cur.call.call_id, "output", idx, true, artId)) || "",
-          },
-        ];
-      }
-    }
     syncRailUI();
     return;
   }
@@ -2150,7 +2123,7 @@ document.addEventListener("click", (e) => {
   const film = e.target.closest("[data-film-call]");
   if (film) {
     const found = state.calls.find((x) => x.call.call_id === film.dataset.filmCall);
-    if (found) hydrateFromTask(found);
+    if (found) { state.activeTaskId = found.call.call_id; state.selectedCellIdx = 0; renderStage(); }
     return;
   }
 
@@ -2160,6 +2133,7 @@ document.addEventListener("click", (e) => {
     const idx = state.selectedCellIdx + 1;
     const artId = candidateArtifactId(cur, idx);
     state.studioMode = "edit";
+    library.restore(true);
     state.studioRefs = [
       {
         type: "work",
@@ -2231,6 +2205,7 @@ document.addEventListener("click", (e) => {
       const artId = candidateArtifactId(found, 1);
       hydrateFromTask(found);
       state.studioMode = "edit";
+    library.restore(true);
       state.studioRefs = [
         {
           type: "work",
@@ -2254,7 +2229,8 @@ document.addEventListener("click", (e) => {
     const found = state.calls.find((x) => x.call.call_id === openCard.dataset.openCall);
     if (found) {
       state.stageView = "quad";
-      hydrateFromTask(found);
+      state.activeTaskId = found.call.call_id;
+      renderStage();
       goRoute(ROOT + "studio");
     }
   }
@@ -2469,6 +2445,280 @@ window.addEventListener("hashchange", () => {
 });
 
 const sdk = window.$wujie?.props?.appSDK;
+
+// Private styles use Studio's session-bound SDK. No credentials or generated tasks here.
+function mountStyleLibrary({ read, write, sync, fields, project, apiMart }) {
+  const el = id => document.getElementById(id);
+  const dialog = el("stylesDialog");
+  const editor = el("styleEditor");
+  const kind = el("styleKind");
+  const intent = el("editKind");
+  const iw = el("imageWeight");
+  const message = text => { el("styleMessage").textContent = text; };
+  const guard = fn => async event => {
+    try { await fn(event); } catch (error) { message(error.message || "读取失败，请重试"); }
+  };
+  const request = async (action, body) => {
+    const result = await sdk.app.request({ method:"POST", path:"/image/styles/" + action, body });
+    if (result.status !== 200 || !result.data) {
+      const code = result.data?.code;
+      if (code === "version_conflict") throw Error("已有更新，请刷新列表后重新编辑 · v" + result.data.current_version);
+      if (code === "style_library_write_disabled") throw Error("风格库当前只读");
+      throw Error(code || "风格库暂不可用");
+    }
+    return result.data;
+  };
+  let previous, editing, cursor, revision = 0, styles = [], seed = null, assets = [], saving = false;
+  const values = () => Object.fromEntries(Object.entries(fields).map(([k,id]) => [k, el(id).value]));
+  const setValues = data => {
+    for (const [k,id] of Object.entries(fields)) if (k in data) el(id).value = data[k] ?? "";
+  };
+  const original = () => read().studioMode === "edit" && intent.value === "edit";
+  const asset = r => ({ artifact_id:r.artifact_id || r.artifactId, source_project_id:r.source_project_id || project() });
+  const controlled = r => {
+    const ref = asset(r);
+    if (!ref.source_project_id || !ref.artifact_id || r.unavailable) throw Error("请先替换缺失图片或上传到项目");
+    return ref;
+  };
+  const recipe = () => {
+    const d = read(), v = values();
+    return { model:d.selectedModel, ar:d.selectedRatio, speed:d.selectedSpeed, raw:d.rawOn,
+      hd:d.hdOn, thinking:d.thinkingOn && !original() && d.selectedModel === "midjourney-v9",
+      images:d.studioMode === "edit" ? d.studioRefs.slice(original() ? 1 : 0).map(controlled) : [],
+      styles:d.studioMode === "edit" ? styles.map(r => ({...controlled(r),weight:r.weight})) : [],
+      profile:v.profile || null, sref:v.sref || null, negative_prompt:v.negative_prompt,
+      iw:d.studioMode === "edit" && iw.value !== "" ? Number(iw.value) : null, sw:Number(v.sw || 100),
+      stylize:Number(v.stylize || 0), chaos:Number(v.chaos || 0), weird:Number(v.weird || 0), seed };
+  };
+  function apply(item) {
+    const d = read();
+    const before = structuredClone({ d, values:values(), styles, seed, iw:iw.value, intent:intent.value });
+    if (item.kind === "profile" || item.kind === "sref") setValues({[item.kind]:item.code});
+    if (item.kind === "image") {
+      if (item.unavailable) throw Error("风格图已失权，请重新选择");
+      if (styles.some(r => r.artifact_id === item.artifact_id)) throw Error("已添加这张风格图");
+      if (styles.length >= 4) throw Error("风格图已满 4 张");
+      styles.push({...controlled(item),weight:50});
+      write({...d,studioMode:"edit"});
+    }
+    if (item.kind === "combo") {
+      const c = item.combo;
+      const base = original() ? d.studioRefs.slice(0,1) : [];
+      if (original() && !base.length && c.images.length) throw Error("请先选择底图，或切到参考生成");
+      if (base.length + c.images.length > 4) throw Error("保留底图后最多 4 张，请调整组合");
+      const refs = c.images.map(r => ({...r,artifactId:r.artifact_id,preview:thumb(r.artifact_id),thumb:thumb(r.artifact_id)}));
+      write({selectedModel:c.model,selectedRatio:c.ar,selectedSpeed:c.speed,rawOn:c.raw,hdOn:c.hd,
+        thinkingOn:c.thinking,studioMode:refs.length || c.styles.length ? "edit" : d.studioMode,
+        studioRefs:base.concat(refs)});
+      setValues(c);
+      styles = c.styles;
+      seed = c.seed;
+      iw.value = c.iw ?? "";
+    }
+    previous = before;
+    dialog.close();
+    sync();
+  }
+  function thumb(id) {
+    return /^art-[a-f0-9]{16}$/.test(id) ? "/apps/image/artifacts/" + id + "/thumbnail" : "";
+  }
+  function button(parent, label, action) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.textContent = label;
+    b.onclick = guard(action);
+    parent.append(b);
+    return b;
+  }
+  function render() {
+    const d = read(), edit = original(), isEdit = d.studioMode === "edit";
+    const v9 = d.selectedModel === "midjourney-v9";
+    document.querySelectorAll(".vf-models button").forEach(b => b.setAttribute("aria-pressed",String(b.dataset.model === d.selectedModel)));
+    el("editIntent").hidden = !isEdit;
+    el("styleUndo").hidden = !previous;
+    iw.max = d.selectedModel === "midjourney-niji-8" ? "2" : "3";
+    iw.hidden = !apiMart && !iw.value;
+    const missing = d.studioRefs.some(r => r.unavailable) || styles.some(r => r.unavailable);
+    el("routeHint").textContent = [
+      edit && v9 ? "V9 → V8.2 Edit · Thinking 已关闭" : apiMart && v9 ? "APIMart V9 待验证，暂不可提交" : "",
+      isEdit && missing ? "缺少参考图，请移除或替换" : "",
+      isEdit && styles.length ? "逐图权重待验证，可存组合，暂不可提交" : ""
+    ].filter(Boolean).join(" · ");
+    const slots = el("styleSlots");
+    slots.replaceChildren();
+    if (isEdit) styles.forEach((r,i) => {
+      const row = document.createElement("div");
+      row.className = "vf-row";
+      row.textContent = r.unavailable ? "缺失风格图" : "风格图 " + (i+1);
+      if (r.artifact_id) {
+        const img = document.createElement("img");
+        img.onerror = () => img.replaceWith("无预览"); img.src = thumb(r.artifact_id);
+        img.width = img.height = 36;
+        row.append(img);
+      }
+      const range = document.createElement("input"), label = document.createElement("span");
+      range.type = "range"; range.min = "1"; range.max = "100"; range.value = r.weight;
+      range.setAttribute("aria-label","相对权重");
+      range.oninput = () => { r.weight = Number(range.value); label.textContent = r.weight + "%"; };
+      range.oninput();
+      row.append(range,label);
+      button(row,"移除",() => { styles.splice(i,1); sync(); });
+      slots.append(row);
+    });
+    return v9 && !edit;
+  }
+  function route() {
+    const d = read(), isEdit = d.studioMode === "edit", edit = original();
+    const model = edit && d.selectedModel === "midjourney-v9" ? "midjourney-v8.2" : d.selectedModel;
+    const params = {};
+    if (seed != null) params.seed = seed;
+    if (/--(?:v|niji|iw)\b/i.test(el("promptInput").value)) throw Error("请使用面板设置版本与 IW");
+    if (isEdit) {
+      if (d.studioRefs.some(r => r.unavailable || (r.source_project_id && r.source_project_id !== project())))
+        throw Error("请移除缺失图片或切回来源项目");
+      if (d.studioRefs.length && d.studioRefs[0].unavailable) throw Error("请替换缺失底图");
+      if (styles.length) throw Error("逐图权重待验证，请移除风格图后提交");
+      if (iw.value !== "" || iw.validity.badInput) {
+        if (!apiMart || !iw.checkValidity() || d.studioRefs.length <= Number(edit)) throw Error("当前渠道或图片参考不支持此 IW");
+        params.iw = Number(iw.value);
+      }
+    }
+    if (apiMart && model === "midjourney-v9") throw Error("APIMart V9 待验证，请手动选择其他模型");
+    return {model, action:edit ? "edit" : "generate", params};
+  }
+
+  function edit(item) {
+    editing = item;
+    editor.reset();
+    editor.hidden = false;
+    kind.value = item?.kind || el("styleFilter").value || "profile";
+    kind.disabled = !!item;
+    el("styleName").value = item?.name || "";
+    el("styleTags").value = item?.tags.join(", ") || "";
+    el("styleNotes").value = item?.notes || "";
+    assets = [...read().studioRefs,...styles].filter(r => !r.unavailable && asset(r).artifact_id);
+    el("styleImage").replaceChildren(new Option("选择已上传图片",""));
+    el("styleCover").replaceChildren(new Option(item ? "保留封面" : "默认封面",""),new Option("清空封面","clear"));
+    assets.forEach((r,i) => {
+      for (const id of ["styleImage","styleCover"]) el(id).add(new Option("图 " + (i+1) + " · " + asset(r).artifact_id,i));
+    });
+    kind.onchange();
+    message("");
+  }
+  kind.onchange = () => {
+    el("styleCode").hidden = !["profile","sref"].includes(kind.value);
+    el("styleCode").disabled = !!editing;
+    el("styleCode").value = editing?.code || values()[kind.value] || "";
+    el("styleImage").hidden = !!editing || kind.value !== "image";
+    el("replaceRecipe").hidden = !editing || kind.value !== "combo";
+  };
+  let pending;
+  async function save(item, data) {
+    if (saving) return;
+    const payload = item ? {id:item.id,expected_version:item.version,patch:data} : {item:data};
+    const key = JSON.stringify(payload);
+    if (pending?.key !== key) pending = {key,operation_id:crypto.randomUUID()};
+    saving = true;
+    try {
+      const result = await request(item ? "update" : "create",{...payload,operation_id:pending.operation_id});
+      pending = null;
+      editor.hidden = true;
+      await list();
+      if (result.created === false) message("该代码已收藏，原条目未修改");
+    } finally { saving = false; }
+  }
+  editor.onsubmit = guard(async event => {
+    event.preventDefault();
+    const data = {name:el("styleName").value.trim(),notes:el("styleNotes").value,
+      tags:el("styleTags").value.split(/[,，]/).map(t => t.trim()).filter(Boolean)};
+    const cover = el("styleCover").value;
+    if (cover) {
+      const ref = cover === "clear" ? null : controlled(assets[cover]);
+      data.cover_artifact_id = ref?.artifact_id ?? null;
+      data.cover_source_project_id = ref?.source_project_id ?? null;
+    }
+    if (!editing) {
+      data.kind = kind.value;
+      if (data.kind === "image") {
+        const r = assets[el("styleImage").value];
+        if (!r) throw Error("请先在编辑图像中上传，再选择图片");
+        Object.assign(data,controlled(r));
+      } else if (data.kind !== "combo") data.code = el("styleCode").value.trim();
+    }
+    if (kind.value === "combo" && (!editing || el("recipeCheck").checked)) data.combo = recipe();
+    await save(editing,data);
+  });
+  async function list(more=false) {
+    const seq = ++revision, cards = el("styleCards");
+    message("正在读取…");
+    const result = await request("list",{kind:el("styleFilter").value || null, q:el("styleQuery").value,
+      starred:el("styleStars").checked || null,cursor:more ? cursor : null});
+    if (seq !== revision) return;
+    cursor = result.next_cursor;
+    el("styleMore").hidden = !cursor;
+    if (!more) cards.replaceChildren();
+    for (const item of result.items) {
+      const card = document.createElement("article");
+      const title = document.createElement("strong"), desc = document.createElement("small");
+      title.textContent = item.name;
+      desc.textContent = [item.kind,item.code,...item.tags,item.notes].filter(Boolean).join(" · ");
+      const cover = thumb(item.cover_artifact_id || item.artifact_id);
+      if (item.cover_unavailable || item.unavailable) card.append("图片不可用 · ");
+      else if (cover) {
+        const img = document.createElement("img");
+        img.onerror = () => img.replaceWith("封面暂不可用 · "); img.src = cover; img.alt = "风格封面"; card.append(img);
+      }
+      card.append(title,desc);
+      const row = document.createElement("div");
+      row.className = "vf-row";
+      button(row,"应用",async () => apply(await request("get",{id:item.id})));
+      button(row,"编辑",() => edit(item));
+      button(row,item.starred ? "★" : "☆",() => save(item,{starred:!item.starred})).setAttribute("aria-label","切换收藏");
+      card.append(row);
+      cards.append(card);
+    }
+    message(cards.childElementCount ? "" : "暂无匹配风格");
+  }
+  el("styleOpen").onclick = guard(async () => {
+    editor.hidden = true;
+    dialog.showModal();
+    await list();
+  });
+  el("styleNew").onclick = () => edit(null);
+  el("styleExit").onclick = () => dialog.close();
+  el("styleCancel").onclick = () => { editor.hidden = true; };
+  el("styleMore").onclick = guard(() => list(true));
+  for (const id of ["styleFilter","styleStars","styleQuery"]) el(id).oninput = guard(() => list());
+  el("styleUndo").onclick = () => {
+    write(previous.d);
+    setValues(previous.values);
+    ({styles,seed} = previous);
+    iw.value = previous.iw;
+    intent.value = previous.intent;
+    previous = null;
+    sync();
+  };
+  document.querySelectorAll(".vf-models button").forEach(b => {
+    b.onclick = () => { write({...read(),selectedModel:b.dataset.model}); sync(); };
+  });
+  intent.onchange = sync;
+  if (sdk?.app?.request) request("list",{limit:1}).then(() => { el("styleOpen").hidden = false; }).catch(() => {});
+  return { render, original, route, restore(edit,p={}) {
+    intent.value = edit ? "edit" : "generate";
+    previous = null;
+    styles = [];
+    iw.value = p.iw ?? "";
+    seed = p.seed ?? null;
+  }};
+}
+
+const library = mountStyleLibrary({
+  read: () => ({studioMode:state.studioMode,selectedModel:state.selectedModel,selectedRatio:state.selectedRatio,selectedSpeed:state.selectedSpeed,rawOn:state.rawOn,thinkingOn:state.thinkingOn,studioRefs:state.studioRefs,hdOn:false}),
+  write: d => Object.assign(state,d),
+  project: () => $("projectIdInput")?.value.trim() || state.defaultProjectId,
+  fields: {profile:"pInput",sref:"srefInput",sw:"swInput",negative_prompt:"negInput",stylize:"stylizeInput",chaos:"chaosInput",weird:"weirdInput"},
+  sync: syncRailUI, apiMart:false
+});
 const host = window.$wujie?.props?.dashboardHost;
 const subscriptions = [];
 

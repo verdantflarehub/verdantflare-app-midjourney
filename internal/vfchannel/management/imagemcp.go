@@ -169,30 +169,30 @@ func (a *API) doImageMCPJSON(srcReq *http.Request, method, endpointPath string, 
 }
 
 type imageMCPTaskDoc struct {
-	TaskID             string         `json:"task_id"`
-	ProjectID          string         `json:"project_id"`
-	IdempotencyKey     string         `json:"idempotency_key"`
-	Engine             string         `json:"engine"`
-	Model              string         `json:"model"`
-	Status             string         `json:"status"`
-	Phase              string         `json:"phase"`
-	NeedsAttention     bool           `json:"needs_attention"`
-	PromptPreview      string         `json:"prompt_preview"`
-	Title              string         `json:"title"`
-	CreatedAt          string         `json:"created_at"`
-	ArtifactID         string         `json:"artifact_id"`
-	ReceivedCount      int            `json:"received_count"`
-	Error              string         `json:"error"`
-	ErrorCode          string         `json:"error_code"`
-	ChannelCallID      string         `json:"channel_call_id"`
-	ProviderResponseID string         `json:"provider_response_id"`
-	OutputWidth        int            `json:"outputWidth"`
-	OutputHeight       int            `json:"outputHeight"`
-	OutputMediaType    string         `json:"outputMediaType"`
-	OutputSha256       string         `json:"outputSha256"`
-	Media              map[string]any `json:"media"`
-	RequestParams      map[string]any `json:"request_params"`
-	Metadata           map[string]any `json:"metadata"`
+	TaskID             string           `json:"task_id"`
+	ProjectID          string           `json:"project_id"`
+	IdempotencyKey     string           `json:"idempotency_key"`
+	Engine             string           `json:"engine"`
+	Model              string           `json:"model"`
+	Status             string           `json:"status"`
+	Phase              string           `json:"phase"`
+	NeedsAttention     bool             `json:"needs_attention"`
+	PromptPreview      string           `json:"prompt_preview"`
+	Title              string           `json:"title"`
+	CreatedAt          string           `json:"created_at"`
+	ArtifactID         string           `json:"artifact_id"`
+	ReceivedCount      int              `json:"received_count"`
+	Error              string           `json:"error"`
+	ErrorCode          string           `json:"error_code"`
+	ChannelCallID      string           `json:"channel_call_id"`
+	ProviderResponseID string           `json:"provider_response_id"`
+	OutputWidth        int              `json:"outputWidth"`
+	OutputHeight       int              `json:"outputHeight"`
+	OutputMediaType    string           `json:"outputMediaType"`
+	OutputSha256       string           `json:"outputSha256"`
+	Media              map[string]any   `json:"media"`
+	RequestParams      map[string]any   `json:"request_params"`
+	Metadata           map[string]any   `json:"metadata"`
 	Outputs            []map[string]any `json:"outputs"`
 }
 
@@ -581,12 +581,13 @@ func summarizeImageMCPParams(reqParams map[string]any, mode, speed, source strin
 		thinkingFlag = reqParams["thinking"] == true
 	}
 	out := map[string]any{
-		"mode":         mode,
-		"source":       source,
-		"aspect_ratio": ar,
-		"speed":        speed,
-		"raw":          rawFlag,
-		"thinking":     thinkingFlag,
+		"selected_model": reqParams["selected_model"],
+		"mode":           mode,
+		"source":         source,
+		"aspect_ratio":   ar,
+		"speed":          speed,
+		"raw":            rawFlag,
+		"thinking":       thinkingFlag,
 	}
 	if reqParams != nil {
 		for _, numKey := range []string{"stylize", "weird", "chaos", "sw", "seed"} {
@@ -1453,6 +1454,9 @@ func (a *API) handleImageMCPSubmit(w http.ResponseWriter, r *http.Request, opID,
 	}
 	if ar := strings.TrimSpace(params.AspectRatio); ar != "" {
 		payload["aspect_ratio"] = ar
+	}
+	if params.SelectedModel != "" {
+		payload["selected_model"] = params.SelectedModel
 	}
 	if params.Thinking {
 		payload["thinking"] = true
