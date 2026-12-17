@@ -1877,3 +1877,5 @@ dialog::backdrop {
   .page-tab { white-space:nowrap }
   .page-nav { max-width:100%;overflow-x:auto }
 }
+
+.stage-topbar .vf-row[hidden] { display:none }

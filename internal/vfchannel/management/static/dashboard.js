@@ -719,6 +719,7 @@ function stepSelectedCell(delta) {
 }
 
 function renderStage() {
+  library.stageChanged();
   const t = activeTask();
   const quadBox = $("quadBox");
   const singleWrap = $("singleStageWrap");
@@ -898,10 +899,6 @@ function hydrateFromTask(item) {
   state.selectedSpeed = String(item.speed || p.speed || "fast").toLowerCase();
   state.rawOn = Boolean(p.raw);
   state.thinkingOn = Boolean(p.thinking);
-  if (item.account_id && state.accounts.some((a) => a.account_id === item.account_id && a.enabled)) {
-    state.selectedAccount = item.account_id;
-    $("accountSelect").value = item.account_id;
-  }
   $("promptInput").value = item.prompt || "";
   $("stylizeInput").value = p.stylize ?? 150;
   $("weirdInput").value = p.weird ?? 0;
@@ -2011,7 +2008,7 @@ document.addEventListener("click", (e) => {
 
   const modeBtn = e.target.closest("[data-mode]");
   if (modeBtn) {
-    state.studioMode = modeBtn.dataset.mode;
+    library.switchMode(modeBtn.dataset.mode);
     syncRailUI();
     return;
   }
@@ -2132,6 +2129,7 @@ document.addEventListener("click", (e) => {
     if (!cur || cur.call.state !== "succeeded") return;
     const idx = state.selectedCellIdx + 1;
     const artId = candidateArtifactId(cur, idx);
+    library.remember();
     state.studioMode = "edit";
     library.restore(true);
     state.studioRefs = [
@@ -2203,6 +2201,7 @@ document.addEventListener("click", (e) => {
     const found = state.calls.find((x) => x.call.call_id === editCard.dataset.editCall);
     if (found) {
       const artId = candidateArtifactId(found, 1);
+      library.remember();
       hydrateFromTask(found);
       state.studioMode = "edit";
     library.restore(true);
@@ -2447,7 +2446,7 @@ window.addEventListener("hashchange", () => {
 const sdk = window.$wujie?.props?.appSDK;
 
 // Private styles use Studio's session-bound SDK. No credentials or generated tasks here.
-function mountStyleLibrary({ read, write, sync, fields, project, apiMart }) {
+function mountStyleLibrary({ read, write, sync, fields, project, apiMart, active, hydrate }) {
   const el = id => document.getElementById(id);
   const dialog = el("stylesDialog");
   const editor = el("styleEditor");
@@ -2492,7 +2491,8 @@ function mountStyleLibrary({ read, write, sync, fields, project, apiMart }) {
   };
   function apply(item) {
     const d = read();
-    const before = structuredClone({ d, values:values(), styles, seed, iw:iw.value, intent:intent.value });
+    const before = snapshot();
+    drafts[d.studioMode] = before;
     if (item.kind === "profile" || item.kind === "sref") setValues({[item.kind]:item.code});
     if (item.kind === "image") {
       if (item.unavailable) throw Error("风格图已失权，请重新选择");
@@ -2576,7 +2576,6 @@ function mountStyleLibrary({ read, write, sync, fields, project, apiMart }) {
     if (isEdit) {
       if (d.studioRefs.some(r => r.unavailable || (r.source_project_id && r.source_project_id !== project())))
         throw Error("请移除缺失图片或切回来源项目");
-      if (d.studioRefs.length && d.studioRefs[0].unavailable) throw Error("请替换缺失底图");
       if (styles.length) throw Error("逐图权重待验证，请移除风格图后提交");
       if (iw.value !== "" || iw.validity.badInput) {
         if (!apiMart || !iw.checkValidity() || d.studioRefs.length <= Number(edit)) throw Error("当前渠道或图片参考不支持此 IW");
@@ -2689,12 +2688,62 @@ function mountStyleLibrary({ read, write, sync, fields, project, apiMart }) {
   el("styleCancel").onclick = () => { editor.hidden = true; };
   el("styleMore").onclick = guard(() => list(true));
   for (const id of ["styleFilter","styleStars","styleQuery"]) el(id).oninput = guard(() => list());
+  function snapshot() {
+    return structuredClone({d:read(), values:values(), styles, seed, iw:iw.value, intent:intent.value,
+      prompt:el("promptInput").value, project:el("projectIdInput")?.value});
+  }
+  function resume(draft) {
+    write(draft.d);
+    setValues(draft.values);
+    styles = draft.styles;
+    seed = draft.seed;
+    iw.value = draft.iw;
+    intent.value = draft.intent;
+    el("promptInput").value = draft.prompt;
+    if (el("projectIdInput")) el("projectIdInput").value = draft.project || "";
+  }
+  const drafts = {};
+  function switchMode(target) {
+    const current = read();
+    if (target === current.studioMode) return;
+    drafts[current.studioMode] = snapshot();
+    if (drafts[target]) resume(drafts[target]);
+    else {
+      write({...current,studioMode:target,selectedModel:"midjourney-v9",studioRefs:[],thinkingOn:false});
+      styles = [];
+      seed = null;
+      iw.value = "";
+      intent.value = "generate";
+    }
+    previous = null;
+  }
+  function remember() {
+    previous = snapshot();
+    drafts[previous.d.studioMode] = previous;
+  }
+  const historyActions = document.createElement("div");
+  historyActions.className = "vf-row";
+  document.querySelector(".stage-topbar").append(historyActions);
+  function reuse(label, fn) {
+    button(historyActions,label,() => {
+      const work = active();
+      if (!work) return;
+      remember();
+      fn(work);
+      sync();
+    }).className = "btn";
+  }
+  reuse("使用提示词", work => { el("promptInput").value = work.prompt || ""; });
+  reuse("使用风格", work => {
+    const p = work.params || {};
+    setValues({sref:Array.isArray(p.sref) ? p.sref.join(" ") : p.sref,sw:p.sw ?? 100,profile:p.personalize});
+    styles = [];
+  });
+  reuse("复用全部", work => hydrate(work));
+  function stageChanged() { historyActions.hidden = !active(); }
+  stageChanged();
   el("styleUndo").onclick = () => {
-    write(previous.d);
-    setValues(previous.values);
-    ({styles,seed} = previous);
-    iw.value = previous.iw;
-    intent.value = previous.intent;
+    resume(previous);
     previous = null;
     sync();
   };
@@ -2703,9 +2752,8 @@ function mountStyleLibrary({ read, write, sync, fields, project, apiMart }) {
   });
   intent.onchange = sync;
   if (sdk?.app?.request) request("list",{limit:1}).then(() => { el("styleOpen").hidden = false; }).catch(() => {});
-  return { render, original, route, restore(edit,p={}) {
+  return { render, original, route, remember, switchMode, stageChanged, restore(edit,p={}) {
     intent.value = edit ? "edit" : "generate";
-    previous = null;
     styles = [];
     iw.value = p.iw ?? "";
     seed = p.seed ?? null;
@@ -2713,6 +2761,7 @@ function mountStyleLibrary({ read, write, sync, fields, project, apiMart }) {
 }
 
 const library = mountStyleLibrary({
+  active: activeTask, hydrate: hydrateFromTask,
   read: () => ({studioMode:state.studioMode,selectedModel:state.selectedModel,selectedRatio:state.selectedRatio,selectedSpeed:state.selectedSpeed,rawOn:state.rawOn,thinkingOn:state.thinkingOn,studioRefs:state.studioRefs,hdOn:false}),
   write: d => Object.assign(state,d),
   project: () => $("projectIdInput")?.value.trim() || state.defaultProjectId,
