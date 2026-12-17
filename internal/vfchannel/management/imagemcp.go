@@ -1479,6 +1479,9 @@ func (a *API) handleImageMCPSubmit(w http.ResponseWriter, r *http.Request, opID,
 	if params.Seed != nil {
 		payload["seed"] = *params.Seed
 	}
+	if len(params.StyleReferences) > 0 {
+		payload["style_references"] = params.StyleReferences
+	}
 	if sref := strings.TrimSpace(params.Sref); sref != "" {
 		payload["sref"] = sref
 		if params.Sw != nil {

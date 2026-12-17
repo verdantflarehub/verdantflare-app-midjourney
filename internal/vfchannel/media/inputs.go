@@ -7,10 +7,10 @@ import (
 	"regexp"
 )
 
-var inputName = regexp.MustCompile(`^(image_prompt|source|mask)_[0-9]+\.(png|jpg|webp)$`)
+var inputName = regexp.MustCompile(`^(image_prompt|source|mask|style)_[0-9]+\.(png|jpg|webp)$`)
 
 func PersistInput(root, id, role string, ordinal int, b []byte) (string, string, error) {
-	if !callID.MatchString(id) || ordinal < 0 || (role != "image_prompt" && role != "source" && role != "mask") {
+	if !callID.MatchString(id) || ordinal < 0 || (role != "image_prompt" && role != "source" && role != "mask" && role != "style") {
 		return "", "", fmt.Errorf("invalid input identity")
 	}
 	o, err := Inspect(b)

@@ -106,7 +106,13 @@ func (c *Catalog) Gate(t *store.Tx, r server.Request) error {
 		if cap.ID != r.Capability || cap.Model != r.Model {
 			continue
 		}
-		if !executable(cap) || len(r.Inputs) > 4 || (cap.Operation == "image.edit" && len(r.Inputs) < 1) {
+		normal := 0
+		for _, input := range r.Inputs {
+			if input.Role != "style" {
+				normal++
+			}
+		}
+		if !executable(cap) || normal > 4 || len(r.Inputs)-normal > 4 || (cap.Operation == "image.edit" && normal < 1) {
 			return denied()
 		}
 		if cap.State == "enabled" {

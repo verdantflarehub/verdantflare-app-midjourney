@@ -389,22 +389,26 @@ type submitInputItem struct {
 }
 
 type submitParamsPayload struct {
-	SelectedModel string   `json:"-"`
-	IW            *float64 `json:"iw"`
-	AspectRatio   string   `json:"aspect_ratio"`
-	Speed         string   `json:"speed"`
-	Raw           bool     `json:"raw"`
-	Thinking      bool     `json:"thinking"`
-	HD            bool     `json:"hd"`
-	Stealth       bool     `json:"stealth"`
-	Seed          *int     `json:"seed"`
-	Stylize       *int     `json:"stylize"`
-	Weird         *int     `json:"weird"`
-	Chaos         *int     `json:"chaos"`
-	Sref          string   `json:"sref"`
-	Sw            *int     `json:"sw"`
-	No            string   `json:"no"`
-	Personalize   string   `json:"personalize"`
+	SelectedModel   string   `json:"-"`
+	IW              *float64 `json:"iw"`
+	AspectRatio     string   `json:"aspect_ratio"`
+	Speed           string   `json:"speed"`
+	Raw             bool     `json:"raw"`
+	Thinking        bool     `json:"thinking"`
+	HD              bool     `json:"hd"`
+	Stealth         bool     `json:"stealth"`
+	Seed            *int     `json:"seed"`
+	Stylize         *int     `json:"stylize"`
+	Weird           *int     `json:"weird"`
+	Chaos           *int     `json:"chaos"`
+	StyleReferences []struct {
+		ArtifactID string `json:"artifact_id"`
+		Weight     int    `json:"weight"`
+	} `json:"style_references,omitempty"`
+	Sref        string `json:"sref"`
+	Sw          *int   `json:"sw"`
+	No          string `json:"no"`
+	Personalize string `json:"personalize"`
 }
 
 func (a *API) workbenchRoutes(mux *http.ServeMux) {

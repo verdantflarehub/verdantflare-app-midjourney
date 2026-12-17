@@ -22,22 +22,23 @@ func (w Worker) Submit(ctx context.Context, r server.Request) (string, int, erro
 		return "", 422, fmt.Errorf("capability not executable")
 	}
 	var p struct {
-		Prompt      string `json:"prompt"`
-		Speed       string `json:"speed"`
-		AR          string `json:"ar"`
-		HD          bool   `json:"hd"`
-		Raw         bool   `json:"raw"`
-		Thinking    bool   `json:"thinking"`
-		Seed        *int64 `json:"seed"`
-		Stylize     *int   `json:"stylize"`
-		Weird       *int   `json:"weird"`
-		Chaos       *int   `json:"chaos"`
-		Sref        string `json:"sref"`
-		Sw          *int   `json:"sw"`
-		No          string `json:"no"`
-		Personalize string `json:"personalize"`
-		Mode        string `json:"mode"`
-		Stealth     bool   `json:"stealth"`
+		Prompt       string `json:"prompt"`
+		Speed        string `json:"speed"`
+		AR           string `json:"ar"`
+		HD           bool   `json:"hd"`
+		Raw          bool   `json:"raw"`
+		Thinking     bool   `json:"thinking"`
+		Seed         *int64 `json:"seed"`
+		Stylize      *int   `json:"stylize"`
+		Weird        *int   `json:"weird"`
+		Chaos        *int   `json:"chaos"`
+		Sref         string `json:"sref"`
+		StyleWeights []int  `json:"style_weights"`
+		Sw           *int   `json:"sw"`
+		No           string `json:"no"`
+		Personalize  string `json:"personalize"`
+		Mode         string `json:"mode"`
+		Stealth      bool   `json:"stealth"`
 	}
 	b, err := json.Marshal(r.Parameters)
 	if err != nil {
@@ -84,6 +85,7 @@ func (w Worker) Submit(ctx context.Context, r server.Request) (string, int, erro
 	}
 	promptText := p.Prompt
 	var prependURLs []string
+	styleIndex := 0
 	if len(r.Inputs) > 0 {
 		for idx, in := range r.Inputs {
 			ext := "png"
@@ -95,6 +97,14 @@ func (w Worker) Submit(ctx context.Context, r server.Request) (string, int, erro
 			u, upErr := w.Client.UploadBytes(ctx, in.Bytes, fmt.Sprintf("ref_%d.%s", idx+1, ext))
 			if upErr != nil {
 				return "", 0, upErr
+			}
+			if in.Role == "style" {
+				if styleIndex >= len(p.StyleWeights) {
+					return "", 422, errors.New("invalid_style_references")
+				}
+				params.Sref = append(params.Sref, fmt.Sprintf("%s::%d", u, p.StyleWeights[styleIndex]))
+				styleIndex++
+				continue
 			}
 			replaced := false
 			if idx == 0 && strings.Contains(promptText, "@底图") {
@@ -111,7 +121,13 @@ func (w Worker) Submit(ctx context.Context, r server.Request) (string, int, erro
 			}
 		}
 	}
-	job, err := w.Client.Imagine(ctx, mjclient.ImagineReq{Prompt: promptText, ImagePrompts: prependURLs, ImageCount: len(r.Inputs), Params: params, Mode: mjapi.Mode(p.Speed), Private: p.Stealth})
+	if styleIndex != len(p.StyleWeights) {
+		return "", 422, errors.New("invalid_style_references")
+	}
+	if styleIndex > 0 {
+		params.Sref = []string{strings.Join(params.Sref, " ")}
+	}
+	job, err := w.Client.Imagine(ctx, mjclient.ImagineReq{Prompt: promptText, ImagePrompts: prependURLs, ImageCount: len(r.Inputs) - styleIndex, Params: params, Mode: mjapi.Mode(p.Speed), Private: p.Stealth})
 	if err != nil {
 		var api *mjclient.APIError
 		if errors.As(err, &api) {

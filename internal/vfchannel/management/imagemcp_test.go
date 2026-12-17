@@ -547,6 +547,15 @@ func TestImageMCPSSOTSearchMediaCleanupInputsAndSubmit(t *testing.T) {
 		t.Fatalf("expected reference_artifact_ids=[art-uploaded-99], got %+v", gotSub["reference_artifact_ids"])
 	}
 
+	weighted := doReq("POST", "/v1/calls/submit", `{"operation_id":"op_ssot_style","project_id":"proj-alpha-01","model_id":"midjourney-v9","mode":"generate","prompt":"cloud","params":{"thinking":true,"sw":100,"style_references":[{"artifact_id":"art-1111111111111111","weight":30},{"artifact_id":"art-2222222222222222","weight":50}]}}`)
+	mu.Lock()
+	styled := lastSubmitBody
+	mu.Unlock()
+	styles, _ := styled["style_references"].([]any)
+	if weighted.Code != 200 || len(styles) != 2 || styled["action"] != "generate" || styled["thinking"] != true || styled["reference_artifact_ids"] != nil {
+		t.Fatalf("weighted generation failed %d %+v", weighted.Code, styled)
+	}
+
 	// Upstream >=400 errors MUST carry top-level UPPER_SNAKE_CASE "code".
 	wRej := doReq("POST", "/v1/calls/submit", `{"operation_id":"op_ssot_rej","project_id":"proj-alpha-01","model_id":"midjourney-v9","mode":"generate","prompt":"TRIGGER_UPSTREAM_REJECT"}`)
 	expectTopLevelErrorCode(t, wRej.Code, wRej.Body.Bytes(), 422, "PROJECT_ACCESS_DENIED")

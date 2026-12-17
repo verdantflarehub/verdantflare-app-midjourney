@@ -295,7 +295,13 @@ func (s *Service) Submit(ctx context.Context, r Request) (Call, error) {
 	return out, e
 }
 func validateStudioAdmission(r Request) error {
-	if len(r.Inputs) > 4 {
+	normal := 0
+	for _, in := range r.Inputs {
+		if in.Role != "style" {
+			normal++
+		}
+	}
+	if normal > 4 {
 		return failure("invalid_field", 422)
 	}
 	switch {
@@ -304,14 +310,14 @@ func validateStudioAdmission(r Request) error {
 	case r.Model == "midjourney-v8.2" && r.Capability == "mj.v8_2.generate":
 		return nil
 	case r.Model == "midjourney-v8.2" && r.Capability == "mj.v8_2.edit":
-		if len(r.Inputs) < 1 {
+		if normal < 1 {
 			return failure("invalid_field", 422)
 		}
 		return nil
 	case r.Model == "midjourney-niji-8" && r.Capability == "mj.niji_8.generate":
 		return nil
 	case r.Model == "midjourney-niji-8" && r.Capability == "mj.niji_8.edit":
-		if len(r.Inputs) < 1 {
+		if normal < 1 {
 			return failure("invalid_field", 422)
 		}
 		return nil
@@ -322,20 +328,21 @@ func validateStudioAdmission(r Request) error {
 
 func validate(r Request) error {
 	var p struct {
-		AR          string `json:"ar"`
-		HD          bool   `json:"hd"`
-		Raw         bool   `json:"raw"`
-		Thinking    bool   `json:"thinking"`
-		Seed        *int64 `json:"seed"`
-		Stylize     *int   `json:"stylize"`
-		Weird       *int   `json:"weird"`
-		Chaos       *int   `json:"chaos"`
-		Sref        string `json:"sref"`
-		Sw          *int   `json:"sw"`
-		No          string `json:"no"`
-		Personalize string `json:"personalize"`
-		Mode        string `json:"mode"`
-		Stealth     bool   `json:"stealth"`
+		AR           string `json:"ar"`
+		HD           bool   `json:"hd"`
+		Raw          bool   `json:"raw"`
+		Thinking     bool   `json:"thinking"`
+		Seed         *int64 `json:"seed"`
+		Stylize      *int   `json:"stylize"`
+		Weird        *int   `json:"weird"`
+		Chaos        *int   `json:"chaos"`
+		Sref         string `json:"sref"`
+		StyleWeights []int  `json:"style_weights"`
+		Sw           *int   `json:"sw"`
+		No           string `json:"no"`
+		Personalize  string `json:"personalize"`
+		Mode         string `json:"mode"`
+		Stealth      bool   `json:"stealth"`
 	}
 	b, err := json.Marshal(r.Parameters)
 	if err != nil || json.Unmarshal(b, &p) != nil {
@@ -400,7 +407,7 @@ func validate(r Request) error {
 	}
 	for k := range r.Parameters {
 		switch k {
-		case "prompt", "speed", "ar", "hd", "raw", "thinking", "seed", "stylize", "weird", "chaos", "sref", "sw", "no", "personalize", "mode", "stealth":
+		case "prompt", "speed", "ar", "hd", "raw", "thinking", "seed", "stylize", "weird", "chaos", "sref", "style_weights", "sw", "no", "personalize", "mode", "stealth":
 		default:
 			return failure("unsupported_parameter", 422)
 		}
@@ -418,13 +425,25 @@ func validate(r Request) error {
 	if !ok || (speed != "relax" && speed != "fast" && speed != "turbo") {
 		return failure("invalid_field", 422)
 	}
+	styleCount := 0
 	for _, i := range r.Inputs {
-		if i.Ordinal < 0 || (i.Role != "source" && i.Role != "mask" && i.Role != "image_prompt") {
+		if i.Role == "style" {
+			if styleCount >= len(p.StyleWeights) || i.Ordinal != len(r.Inputs)-len(p.StyleWeights)+styleCount ||
+				p.StyleWeights[styleCount] < 1 || p.StyleWeights[styleCount] > 100 {
+				return failure("invalid_style_references", 422)
+			}
+			styleCount++
+		}
+		if i.Ordinal < 0 || (i.Role != "source" && i.Role != "mask" && i.Role != "image_prompt" && i.Role != "style") {
 			return failure("invalid_field", 422)
 		}
 		if info, e := media.Inspect(i.Bytes); e != nil || (i.MIME != "" && i.MIME != info.MIME) {
 			return failure("invalid_field", 422)
 		}
+	}
+	if styleCount != len(p.StyleWeights) || styleCount > 4 || len(r.Inputs)-styleCount > 4 ||
+		(styleCount > 0 && styleCount == len(r.Inputs) && strings.HasSuffix(r.Capability, ".edit")) {
+		return failure("invalid_style_references", 422)
 	}
 	return nil
 }
