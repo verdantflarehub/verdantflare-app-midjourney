@@ -581,13 +581,14 @@ func summarizeImageMCPParams(reqParams map[string]any, mode, speed, source strin
 		thinkingFlag = reqParams["thinking"] == true
 	}
 	out := map[string]any{
-		"selected_model": reqParams["selected_model"],
-		"mode":           mode,
-		"source":         source,
-		"aspect_ratio":   ar,
-		"speed":          speed,
-		"raw":            rawFlag,
-		"thinking":       thinkingFlag,
+		"selected_model":   reqParams["selected_model"],
+		"style_references": reqParams["style_references"],
+		"mode":             mode,
+		"source":           source,
+		"aspect_ratio":     ar,
+		"speed":            speed,
+		"raw":              rawFlag,
+		"thinking":         thinkingFlag,
 	}
 	if reqParams != nil {
 		for _, numKey := range []string{"stylize", "weird", "chaos", "sw", "seed"} {

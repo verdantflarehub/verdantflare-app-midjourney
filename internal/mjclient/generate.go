@@ -23,6 +23,7 @@ type ImagineReq struct {
 	Prompt       string
 	ImagePrompts []string
 	ImageCount   int
+	StyleCount   int
 	Params       mjapi.Params
 	Mode         mjapi.Mode // default fast
 	Private      bool       // stealth (requires can_private)
@@ -58,7 +59,7 @@ func (c *Client) Imagine(ctx context.Context, req ImagineReq) (mjapi.Job, error)
 	if imgCount < len(req.ImagePrompts) {
 		imgCount = len(req.ImagePrompts)
 	}
-	return c.submitOne(ctx, req.Mode, req.Private, "imagine", map[string]any{"prompt": prompt, "_image_prompts_count": imgCount})
+	return c.submitOne(ctx, req.Mode, req.Private, "imagine", map[string]any{"prompt": prompt, "_image_prompts_count": imgCount, "_style_count": req.StyleCount})
 }
 
 // Vary requests a variation of a grid cell.
@@ -163,6 +164,10 @@ func (c *Client) submitOne(ctx context.Context, mode mjapi.Mode, private bool, v
 		"t": verb,
 	}
 	for k, v := range extra {
+		if k == "_style_count" {
+			env["metadata"].(map[string]any)["imageReferences"] = v
+			continue
+		}
 		if k == "_image_prompts_count" {
 			env["metadata"].(map[string]any)["imagePrompts"] = v
 			continue

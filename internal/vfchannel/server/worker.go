@@ -32,7 +32,7 @@ func (s *Service) loadRequest(ctx context.Context, id string) (Request, error) {
 			return err
 		}
 		r.Parameters["prompt"] = prompt
-		rows, err := t.Query("SELECT role,ordinal,sha256,path FROM call_inputs WHERE call_id=? ORDER BY role,ordinal", id)
+		rows, err := t.Query("SELECT role,ordinal,sha256,path FROM call_inputs WHERE call_id=? ORDER BY ordinal,role", id)
 		if err != nil {
 			return err
 		}

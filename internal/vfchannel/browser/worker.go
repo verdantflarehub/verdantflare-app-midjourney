@@ -127,7 +127,7 @@ func (w Worker) Submit(ctx context.Context, r server.Request) (string, int, erro
 	if styleIndex > 0 {
 		params.Sref = []string{strings.Join(params.Sref, " ")}
 	}
-	job, err := w.Client.Imagine(ctx, mjclient.ImagineReq{Prompt: promptText, ImagePrompts: prependURLs, ImageCount: len(r.Inputs) - styleIndex, Params: params, Mode: mjapi.Mode(p.Speed), Private: p.Stealth})
+	job, err := w.Client.Imagine(ctx, mjclient.ImagineReq{Prompt: promptText, ImagePrompts: prependURLs, ImageCount: len(r.Inputs) - styleIndex, StyleCount: styleIndex, Params: params, Mode: mjapi.Mode(p.Speed), Private: p.Stealth})
 	if err != nil {
 		var api *mjclient.APIError
 		if errors.As(err, &api) {
