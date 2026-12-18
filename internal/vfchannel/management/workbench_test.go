@@ -448,7 +448,7 @@ func TestDashboardVersionMatchesRootAndThreePageWorkbenchAssets(t *testing.T) {
 	_, h, _ := workbenchFixture(t)
 	html := invoke(h, "GET", "/index.html", "").Body.String()
 	for _, token := range []string{
-		"我的作品", "创建与编辑", "渠道管理", "4 宫格候选", "单张大图",
+		"我的作品", "创建编辑", "风格库", "navStyles", "pageStyles", "渠道管理", "4 宫格候选", "单张大图",
 		"worksCleanBtn",
 		"singleStageWrap", "singlePrevBtn", "singleNextBtn", "singleStageDots",
 		"lightboxPrevBtn", "lightboxNextBtn", "projectIdInput", "所属项目",
