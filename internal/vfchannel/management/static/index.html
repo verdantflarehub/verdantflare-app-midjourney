@@ -78,51 +78,35 @@
 
       <section class="studio-workbench" id="pageStudio">
         <aside class="create-rail">
-          <div class="rail-top">
-            <div class="rail-mode-tabs" role="tablist">
-              <button type="button" class="rail-mode-tab active" id="modeCreateBtn" data-mode="generate">
-                创建图像
-              </button>
-              <button type="button" class="rail-mode-tab" id="modeEditBtn" data-mode="edit">
-                编辑图像
-              </button>
-            </div>
-          </div>
-
           <div class="rail-scroll">
-            <div class="model-card">
-              <div class="vf-style">
+            <section class="vf-style">
+              <div class="rail-mode-tabs">
+                <button class="rail-mode-tab active" id="modeCreateBtn" data-mode="generate">创建图像</button>
+                <button class="rail-mode-tab" id="modeEditBtn" data-mode="edit">编辑图像</button>
+              </div>
                 <div class="vf-models" role="group" aria-label="选择模型">
                   <button type="button" data-model="midjourney-v9">V9<small>智能创作</small></button>
                   <button type="button" data-model="midjourney-v8.2">V8.2<small>精细编辑</small></button>
                   <button type="button" data-model="midjourney-niji-8">Niji 8<small>动漫插画</small></button>
                 </div>
-                <div class="vf-row" id="editIntent" hidden>
-                  <input type="number" id="imageWeight" placeholder="IW 自动" aria-label="图片参考权重" min="0" max="3" step="0.01">
-                </div>
-                <div id="routeHint" role="status"></div>
-                <div class="vf-row"><button type="button" id="uploadStyle">＋ 风格参考</button><input type="file" id="styleFiles" accept="image/png,image/jpeg,image/webp" multiple hidden><button type="button" hidden id="styleOpen">风格库</button><button type="button" hidden id="styleUndo">撤销应用</button></div>
-                <div id="styleSlots"></div>
-
+            </section>
+            <section id="baseBox" hidden>
+              <div class="rail-box-head"><strong id="baseLabel">编辑原图</strong><button class="text-action" id="basePick">＋ 指定原图</button></div>
+              <div id="baseTile"></div>
+            </section>
+            <section class="prompt-box">
+              <div class="rail-box-head"><strong id="promptTitle">提示词</strong>
+                <button class="text-action" id="parsePrompt">解析参数</button><button class="text-action" id="expandPrompt">展开</button>
               </div>
-              <div class="model-meta-row">
-                <select id="modelSelect" class="model-select-inline" aria-label="选择模型">
-                  <option value="midjourney-v9">Midjourney v9</option>
-                  <option value="midjourney-v8.2">Midjourney v8.2</option>
-                  <option value="midjourney-niji-8">Midjourney Niji 8</option>
-                </select>
-                <select id="accountSelect" class="model-select-inline" aria-label="选择会员槽位">
-                  <option value="">自动选号</option>
-                </select>
-              </div>
-            </div>
-
+              <textarea id="promptInput" class="prompt-textarea" maxlength="16000" placeholder="描述画面或粘贴 MJ 提示词"></textarea>
+              <div class="mention-chips" id="mentionChips"></div>
+            </section>
             <div class="rail-box" id="refBox" hidden>
               <div class="rail-box-head">
                 <span class="rail-box-title" id="refTitle">图片参考 (0/4)</span>
                 <div class="inline-actions">
                   <label class="text-action file-label">
-                    本地上传
+                    ＋ 添加
                     <input
                       id="localFileInput"
                       type="file"
@@ -131,7 +115,7 @@
                       hidden
                     />
                   </label>
-                  <button type="button" class="text-action" id="openHistoryDrawerBtn">从我的作品选入</button>
+                  <button type="button" class="text-action" id="openHistoryDrawerBtn">从作品选入</button>
                   <button type="button" class="text-action" id="clearRefsBtn" hidden>清空</button>
                 </div>
               </div>
@@ -142,53 +126,27 @@
               </div>
             </div>
 
-            <div class="prompt-box">
-              <div class="rail-box-head compact-head">
-                <span class="rail-box-title" id="promptTitle">提示词</span>
-                <button type="button" class="text-action" id="clearPromptBtn">清空</button>
+            <section id="styleBox">
+              <div class="rail-box-head"><strong>风格参考</strong><small id="styleCount"></small><button id="uploadStyle" class="text-action">＋ 添加</button></div>
+              <input type="file" id="styleFiles" accept="image/png,image/jpeg,image/webp" multiple hidden>
+              <div id="styleSlots" class="ref-tiles"></div>
+              <div class="control-line"><input id="srefInput" aria-label="SREF 风格码" placeholder="SREF 风格码"><button hidden id="styleOpen">风格库</button></div>
+              <div id="routeHint" role="status"></div>
+            </section>
+            <section id="profileBox">
+              <div class="rail-box-head"><strong>个性化</strong><small>Profile</small><button class="text-action" id="myProfiles">我的收藏</button></div>
+              <div class="control-line"><input id="pInput" aria-label="Profile" placeholder="输入个性化代码"><button id="saveProfile">☆ 收藏</button><button id="clearProfile" aria-label="清空档案">×</button></div>
+            </section>
+            <section class="param-card">
+              <div class="rail-box-head"><strong>生成设置</strong><button class="text-action" id="saveCombo">保存组合</button></div>
+              <div class="control-line">
+                <select id="ratioSelect" aria-label="宽高比"><option>16:9</option><option>1:1</option><option>9:16</option><option>4:3</option><option>3:4</option><option>3:2</option><option>2:3</option></select>
+                <select id="speedSelect" aria-label="速度"><option value="fast">Fast</option><option value="relax">Relax</option><option value="turbo">Turbo</option></select>
+                <button id="pillRaw" class="param-pill">Raw</button><button id="pillThinking" class="param-pill">Thinking</button>
               </div>
-              <textarea
-                id="promptInput"
-                class="prompt-textarea"
-                maxlength="16000"
-                placeholder="输入画面构图、镜头焦段、人物神态与光影质感描述…"
-              ></textarea>
-              <div class="prompt-foot">
-                <div class="mention-chips" id="mentionChips"></div>
-                <span class="num" id="promptCount">0 / 16000</span>
-              </div>
-            </div>
-
-            <div class="param-card">
-              <div class="param-pills-row">
-                <button type="button" class="param-pill" id="pillRatio" data-pop="ratio">
-                  ▭ <span id="ratioLabel">16:9</span>
-                </button>
-                <button type="button" class="param-pill" id="pillSpeed" data-pop="speed">
-                  ⚡ <span id="speedLabel">Fast</span>
-                </button>
-                <button type="button" class="param-pill on" id="pillRaw">✦ Raw</button>
-                <button type="button" class="param-pill on" id="pillThinking">🧠 Thinking</button>
-                <button type="button" class="param-pill" id="pillAdv" data-pop="adv">⚙ 更多</button>
-              </div>
-
-              <div class="ratio-popover" id="popRatio" hidden>
-                <button type="button" class="ratio-mini" data-ratio="1:1">1:1</button>
-                <button type="button" class="ratio-mini active" data-ratio="16:9">16:9</button>
-                <button type="button" class="ratio-mini" data-ratio="9:16">9:16</button>
-                <button type="button" class="ratio-mini" data-ratio="4:3">4:3</button>
-                <button type="button" class="ratio-mini" data-ratio="3:4">3:4</button>
-                <button type="button" class="ratio-mini" data-ratio="3:2">3:2</button>
-                <button type="button" class="ratio-mini" data-ratio="2:3">2:3</button>
-              </div>
-
-              <div class="speed-popover" id="popSpeed" hidden>
-                <button type="button" class="ratio-mini" data-speed="relax">Relax 慢速</button>
-                <button type="button" class="ratio-mini active" data-speed="fast">Fast 标准</button>
-                <button type="button" class="ratio-mini" data-speed="turbo">Turbo 极速</button>
-              </div>
-
-              <div class="adv-popover" id="popAdv" hidden>
+              <label class="control-line">变化度 Chaos<input type="range" id="chaosInput" min="0" max="100" value="0"><output id="chaosValue">0</output></label>
+              <details id="moreSettings"><summary>高级设置</summary>
+                <div id="editIntent" hidden><input type="number" id="imageWeight" placeholder="IW 自动" min="0" max="3" step="0.01"></div>
                 <div class="adv-grid-3">
                   <div>
                     <div class="mini-label">风格化 (--s)</div>
@@ -198,31 +156,10 @@
                     <div class="mini-label">奇异度 (--w)</div>
                     <input id="weirdInput" class="mini-input num" type="number" min="0" max="3000" value="0" />
                   </div>
-                  <div>
-                    <div class="mini-label">多样性 (--c)</div>
-                    <input id="chaosInput" class="mini-input num" type="number" min="0" max="100" value="0" />
-                  </div>
                 </div>
-                <div class="adv-grid-2-1">
-                  <div>
-                    <div class="mini-label">风格参考 (--sref)</div>
-                    <input id="srefInput" class="mini-input num" type="text" placeholder="风格码、random 或 https://" />
-                  </div>
-                  <div>
-                    <div class="mini-label">权重 (--sw)</div>
-                    <input id="swInput" class="mini-input num" type="number" min="0" max="1000" value="100" />
-                  </div>
-                </div>
-                <div class="adv-grid-2">
-                  <div>
-                    <div class="mini-label">反向排除 (--no)</div>
-                    <input id="negInput" class="mini-input" type="text" placeholder="文字, 水印, 模糊" />
-                  </div>
-                  <div>
-                    <div class="mini-label">个性化 (--p)</div>
-                    <input id="pInput" class="mini-input num" type="text" placeholder="可选个性化码" />
-                  </div>
-                </div>
+                <label>种子 Seed<input id="seedInput" class="mini-input" type="number" min="0" max="4294967295" placeholder="随机"></label>
+                <label>风格权重 SW<input id="swInput" class="mini-input" type="number" min="0" max="1000" value="100"></label>
+                <label>反向排除<input id="negInput" class="mini-input" placeholder="文字、模糊"></label>
                 <div>
                   <div class="mini-label">所属项目</div>
                   <input
@@ -232,13 +169,23 @@
                     placeholder="自动关联当前项目 ID"
                   />
                 </div>
+                <div class="model-meta-row">
+                <select id="modelSelect" class="model-select-inline" aria-label="选择模型">
+                  <option value="midjourney-v9">Midjourney v9</option>
+                  <option value="midjourney-v8.2">Midjourney v8.2</option>
+                  <option value="midjourney-niji-8">Midjourney Niji 8</option>
+                </select>
+                <select id="accountSelect" class="model-select-inline" aria-label="选择会员槽位">
+                  <option value="">自动选号</option>
+                </select>
               </div>
-            </div>
+              </details>
+            </section>
           </div>
-
           <div class="rail-footer">
             <div class="submit-feedback" id="submitFeedback" role="alert" hidden></div>
-            <button type="button" class="generate-cta" id="submitBtn">生成 4 候选图像</button>
+            <button id="styleUndo" class="btn" disabled>撤销</button>
+            <button id="submitBtn" class="generate-cta">生成 4 张候选图</button>
           </div>
         </aside>
 
@@ -250,17 +197,10 @@
             </div>
             <div class="bar-group">
               <div class="stage-view-switch">
-                <button type="button" class="stage-view-btn active" id="viewQuadBtn" data-sview="quad">
-                  4 宫格候选
-                </button>
-                <button type="button" class="stage-view-btn" id="viewSingleBtn" data-sview="single">
-                  单张大图 (#<span id="selCellNum">1</span>)
-                </button>
+                <button class="stage-view-btn active" id="viewQuadBtn" data-sview="quad" title="4 宫格候选">四宫格</button>
+                <button class="stage-view-btn" id="viewSingleBtn" data-sview="single" title="单张大图">单图</button>
+                <button class="stage-view-btn" id="historyFlow">历史流</button>
               </div>
-              <button type="button" class="btn" id="editCurrentCellBtn" disabled>
-                ✎ 以候选 #<span id="editCellNum">1</span> 继续编辑
-              </button>
-              <button type="button" class="btn" id="downloadCellBtn" disabled>↓ 下载原图</button>
             </div>
           </div>
 
@@ -294,9 +234,17 @@
             </div>
           </div>
 
+          <div class="result-tools">
+            <strong>#<span id="selCellNum">1</span></strong>
+            <button class="text-action" id="workDetail">作品详情</button>
+            <div id="reuseTools"></div>
+            <button class="btn" id="asReference">作为参考</button>
+            <button class="btn primary" id="editCurrentCellBtn" disabled>继续编辑</button>
+          </div>
+          <dialog id="workDialog"><form method="dialog"><button class="btn">关闭</button></form><h3>作品详情</h3><p id="workSummary"></p><p id="workPrompt"></p><button class="btn" id="downloadCellBtn" disabled>下载原图</button></dialog>
           <div class="session-strip-bar">
             <div class="filmstrip-group">
-              <span class="filmstrip-label">最近生成切换</span>
+              <span class="filmstrip-label">最近生成</span>
               <div class="filmstrip-items" id="filmstrip"></div>
             </div>
             <button type="button" class="text-action accent-link" id="jumpWorksBtn">

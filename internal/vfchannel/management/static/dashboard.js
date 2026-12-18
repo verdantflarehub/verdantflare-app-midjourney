@@ -551,18 +551,15 @@ function syncRailUI() {
   $("pillThinking").hidden = !isV9;
   $("pillThinking").classList.toggle("on", isV9 && state.thinkingOn);
   $("pillRaw").classList.toggle("on", state.rawOn);
-  $("ratioLabel").textContent = state.selectedRatio;
-  $("speedLabel").textContent = speedDisplay(state.selectedSpeed);
-
-  document.querySelectorAll("#popRatio .ratio-mini").forEach((b) => {
-    b.classList.toggle("active", b.dataset.ratio === state.selectedRatio);
-  });
-  document.querySelectorAll("#popSpeed .ratio-mini").forEach((b) => {
-    b.classList.toggle("active", b.dataset.speed === state.selectedSpeed);
-  });
-
-  $("refBox").hidden = false;
-  $("refTitle").textContent = (isEdit ? "原图必填 · 首张为底图" : "图片参考") + " (" + state.studioRefs.length + "/4)";
+  $("ratioSelect").value = state.selectedRatio;
+  $("speedSelect").value = state.selectedSpeed;
+  $("chaosValue").value = $("chaosInput").value;
+  $("baseBox").hidden = !isEdit;
+  $("baseLabel").textContent = "编辑原图 · " + fullModelName(state.selectedModel) + " Edit";
+  $("basePick").hidden = state.studioRefs.length > 0;
+  $("refBox").hidden = isEdit && !state.studioRefs.length;
+  const baseCount = Number(isEdit && state.studioRefs.length > 0);
+  $("refTitle").textContent = "图片参考　" + (state.studioRefs.length - baseCount) + " / " + (isEdit ? 3 : 4);
   $("promptTitle").textContent = isEdit ? "编辑指令" : "提示词";
   const submitBtn = $("submitBtn");
   submitBtn.disabled = state.submitting || !state.imageMcpSsot;
@@ -571,7 +568,7 @@ function syncRailUI() {
   } else if (state.submitting) {
     submitBtn.innerHTML = `<span class="btn-spinner" aria-hidden="true"></span><span>正在提交创作任务…</span>`;
   } else {
-    submitBtn.textContent = isEdit ? "生成 4 候选编辑图像" : "生成 4 候选图像";
+    submitBtn.textContent = isEdit ? "生成 4 张编辑图" : "生成 4 张候选图";
   }
   $("clearRefsBtn").hidden = state.studioRefs.length === 0;
 
@@ -584,7 +581,7 @@ function syncRailUI() {
       );
     }
     state.studioRefs.forEach((ref, i) => {
-      const tag = i === 0 && library.original() ? "@底图" : `@图片${i + 1}`;
+      const tag = i === 0 && library.original() ? "@底图" : `@图片${i + 1 - baseCount}`;
       const artAttr = ref.artifactId ? ` data-media-artifact="${esc(ref.artifactId)}"` : "";
       const imgAttrs = ref.preview
         ? `src="${esc(ref.preview)}"`
@@ -597,12 +594,16 @@ function syncRailUI() {
         <button type="button" class="ref-del" data-del-ref="${i}" title="移除">×</button>
       </div>`);
     });
+    const base = $("baseTile");
+    base.innerHTML = baseCount ? tiles.splice(state.studioRefs.length < 4 ? 1 : 0, 1)[0] : "";
+    hydrateLazyImages(base);
+    if (state.studioRefs.length < 4) tiles.push(tiles.shift());
     refTiles.innerHTML = tiles.join("");
     hydrateLazyImages(refTiles);
 
     $("mentionChips").innerHTML = state.studioRefs
       .map((_, i) => {
-        const tag = i === 0 && library.original() ? "@底图" : `@图片${i + 1}`;
+        const tag = i === 0 && library.original() ? "@底图" : `@图片${i + 1 - baseCount}`;
         return `<button type="button" class="mention-chip" data-mention="${esc(tag)}">+ ${esc(tag)}</button>`;
       })
       .join("");
@@ -629,8 +630,8 @@ function syncRailUI() {
     hydrateLazyImages(drawerGrid);
   }
 
-  const pVal = $("promptInput").value || "";
-  $("promptCount").textContent = `${pVal.length} / 16000`;
+
+
 }
 
 function parseAspectRatio(arStr) {
@@ -727,7 +728,7 @@ function renderStage() {
   const filmstrip = $("filmstrip");
 
   $("selCellNum").textContent = String(state.selectedCellIdx + 1);
-  $("editCellNum").textContent = String(state.selectedCellIdx + 1);
+
   $("viewQuadBtn").classList.toggle("active", state.stageView === "quad");
   $("viewSingleBtn").classList.toggle("active", state.stageView === "single");
 
@@ -766,9 +767,10 @@ function renderStage() {
 
   const ar = t.params?.aspect_ratio || "1:1";
   const sp = speedDisplay(t.speed);
+  const operation = t.params?.mode === "edit" ? "原图编辑" : t.inputs?.length || t.params?.style_references?.length ? "参考生成" : "文生图";
   const rawPart = t.params?.raw ? " · Raw" : "";
   const thinkPart = t.params?.thinking ? " · Thinking" : "";
-  $("stageMeta").textContent = `${fullModelName(t.model_id)} · ${ar} · ${sp}${rawPart}${thinkPart} · ${t.account_label} · ${t.call.call_id}`;
+  $("stageMeta").textContent = `${fullModelName(t.model_id)} · ${operation} · ${ar} · ${sp}${rawPart}${thinkPart} · Chaos ${t.params?.chaos ?? 0}`;
 
   const outCount = t.call.outputs?.length || 0;
   if (t.call.state !== "succeeded" || outCount === 0) {
@@ -803,7 +805,7 @@ function renderStage() {
     state.selectedCellIdx = 0;
   }
   $("selCellNum").textContent = String(state.selectedCellIdx + 1);
-  $("editCellNum").textContent = String(state.selectedCellIdx + 1);
+
   $("editCurrentCellBtn").disabled = false;
   $("downloadCellBtn").disabled = false;
   emptyBox.hidden = true;
@@ -1957,17 +1959,6 @@ async function render() {
 }
 
 /* ==================== GLOBAL EVENTS & POPOVERS ==================== */
-function togglePopover(which) {
-  const popMap = { ratio: "popRatio", speed: "popSpeed", adv: "popAdv" };
-  const pillMap = { ratio: "pillRatio", speed: "pillSpeed", adv: "pillAdv" };
-  Object.keys(popMap).forEach((k) => {
-    const pop = $(popMap[k]);
-    const nextOpen = k === which ? pop.hidden : false;
-    pop.hidden = !nextOpen;
-    $(pillMap[k]).classList.toggle("open", nextOpen);
-  });
-}
-
 document.addEventListener("click", (e) => {
   const link = e.target.closest?.("a");
   if (link && link.hash && link.hash.startsWith(ROOT)) {
@@ -2014,26 +2005,6 @@ document.addEventListener("click", (e) => {
     return;
   }
 
-  const popBtn = e.target.closest("[data-pop]");
-  if (popBtn) {
-    togglePopover(popBtn.dataset.pop);
-    return;
-  }
-
-  const ratioBtn = e.target.closest("[data-ratio]");
-  if (ratioBtn) {
-    state.selectedRatio = ratioBtn.dataset.ratio;
-    syncRailUI();
-    return;
-  }
-
-  const speedBtn = e.target.closest("[data-speed]");
-  if (speedBtn) {
-    state.selectedSpeed = speedBtn.dataset.speed;
-    syncRailUI();
-    return;
-  }
-
   if (e.target.closest("#pillRaw")) {
     state.rawOn = !state.rawOn;
     syncRailUI();
@@ -2058,12 +2029,6 @@ document.addEventListener("click", (e) => {
     syncRailUI();
     return;
   }
-  if (e.target.closest("#clearPromptBtn")) {
-    $("promptInput").value = "";
-    syncRailUI();
-    return;
-  }
-
   const pickWork = e.target.closest("[data-pick-call]");
   if (pickWork) {
     if (state.studioRefs.length >= 4) {
@@ -2546,36 +2511,42 @@ function mountStyleLibrary({ read, write, sync, fields, project, apiMart, active
       if (b.dataset.model === "midjourney-v8.2") b.querySelector("small").textContent = edit ? "精细编辑" : "通用创作";
     });
     el("editIntent").hidden = !apiMart && !iw.value;
-    el("styleUndo").hidden = !previous;
+    el("styleUndo").disabled = !previous;
+    el("seedInput").value = seed ?? "";
+    el("styleCount").textContent = styles.length + " / 4";
     iw.max = d.selectedModel === "midjourney-niji-8" ? "2" : "3";
     iw.hidden = !apiMart && !iw.value;
     const missing = d.studioRefs.some(r => r.unavailable) || styles.some(r => r.unavailable);
     el("routeHint").textContent = [
       apiMart && v9 ? "APIMart V9 待验证，暂不可提交" : "",
       missing ? "缺少参考图，请移除或替换" : "",
-      styles.length ? "风格参考 · 逐图权重提交，效果待上游验证" : ""
+      styles.length ? "相对权重无需合计为 100%" : ""
     ].filter(Boolean).join(" · ");
     const slots = el("styleSlots");
     slots.replaceChildren();
     styles.forEach((r,i) => {
       const row = document.createElement("div");
-      row.className = "vf-row";
-      row.textContent = r.unavailable ? "缺失风格图" : "风格图 " + (i+1);
-      if (r.artifact_id) {
-        const img = document.createElement("img");
-        img.onerror = () => img.replaceWith("无预览"); img.src = thumb(r.artifact_id);
-        img.width = img.height = 36;
-        row.append(img);
-      }
-      const range = document.createElement("input"), label = document.createElement("span");
+      row.className = "style-tile";
+      const tile = button(row,"",() => { range.hidden = !range.hidden; if (!range.hidden) range.focus(); });
+      tile.className = "ref-tile";
+      tile.title = "调节相对权重";
+      const img = document.createElement("img");
+      img.alt = r.unavailable ? "图片缺失" : "风格参考 " + (i+1);
+      if (r.artifact_id) img.src = thumb(r.artifact_id);
+      const label = document.createElement("span");
+      label.className = "ref-tag-badge";
+      tile.append(img,label);
+      const range = document.createElement("input");
       range.type = "range"; range.min = "1"; range.max = "100"; range.value = r.weight;
+      range.hidden = true;
       range.setAttribute("aria-label","相对权重");
       range.oninput = () => { r.weight = Number(range.value); label.textContent = r.weight + "%"; };
       range.oninput();
-      row.append(range,label);
-      button(row,"移除",() => { styles.splice(i,1); sync(); });
+      row.append(range);
+      button(row,"×",() => { remember(); styles.splice(i,1); sync(); }).className = "ref-del";
       slots.append(row);
     });
+    if (styles.length < 4) button(slots,"＋",() => el("styleFiles").click()).className = "ref-tile add-tile";
     return v9 && !edit;
   }
   function route() {
@@ -2583,6 +2554,7 @@ function mountStyleLibrary({ read, write, sync, fields, project, apiMart, active
     const model = d.selectedModel;
     if (edit && model === "midjourney-v9") throw Error("V9 仅支持创建图像");
     const params = {};
+    if (!el("seedInput").checkValidity()) throw Error("请检查高级设置中的种子");
     if (seed != null) params.seed = seed;
     if (/--(?:v|niji|iw)\b/i.test(el("promptInput").value)) throw Error("请使用面板设置版本与 IW");
     {
@@ -2718,9 +2690,25 @@ function mountStyleLibrary({ read, write, sync, fields, project, apiMart, active
     }
     message(cards.childElementCount ? "" : "暂无匹配风格");
   }
-  el("styleOpen").onclick = () => goRoute(ROOT + "styles");
+  let createKind = "";
+  function browse(filter="",create="") {
+    el("styleQuery").value = "";
+    el("styleStars").checked = false;
+    el("styleFilter").value = filter;
+    createKind = create;
+    goRoute(ROOT + "styles");
+  }
+  el("styleOpen").onclick = () => browse();
+  el("myProfiles").onclick = () => browse("profile");
+  el("saveCombo").onclick = () => browse("combo","combo");
+  el("clearProfile").onclick = () => { remember(); el("pInput").value = ""; sync(); };
+  el("saveProfile").onclick = () => {
+    if (!el("pInput").value.trim()) return notice("请填写个性化代码");
+    browse("profile","profile");
+  };
   const open = guard(async () => {
     editor.hidden = true;
+    if (createKind) { edit(null); createKind = ""; }
     await list();
     syncHeight();
   });
@@ -2763,7 +2751,7 @@ function mountStyleLibrary({ read, write, sync, fields, project, apiMart, active
   }
   const historyActions = document.createElement("div");
   historyActions.className = "vf-row";
-  document.querySelector(".stage-topbar").append(historyActions);
+  el("reuseTools").append(historyActions);
   function reuse(label, fn) {
     button(historyActions,label,() => {
       const work = active();
@@ -2785,9 +2773,48 @@ function mountStyleLibrary({ read, write, sync, fields, project, apiMart, active
     styles = historyStyles(work);
   });
   reuse("复用全部", work => hydrate(work));
-  function stageChanged() { historyActions.hidden = !active(); }
+  function stageChanged() {
+    historyActions.hidden = !active();
+    el("workDetail").disabled = !active();
+    el("asReference").disabled = active()?.call?.state !== "succeeded";
+  }
   stageChanged();
+  el("seedInput").oninput = e => { seed = e.target.value === "" ? null : e.target.valueAsNumber; };
+  el("parsePrompt").onclick = () => {
+    remember();
+    const prompt = el("promptInput");
+    const limits = {chaos:100, sw:1000, stylize:1000, weird:3000, seed:4294967295};
+    let model = read().selectedModel;
+    let text = prompt.value.replace(/(?:^|\s)--(v|niji)\s+(\S+)/gi,(all,k,v) => {
+      const next = k.toLowerCase()==="niji" ? (v==="8" ? "midjourney-niji-8" : "") :
+        (["9","8.2"].includes(v) ? "midjourney-v"+v : "");
+      if (!next || (original() && v==="9")) return all;
+      model = next;
+      return "";
+    });
+    write({...read(),selectedModel:model,thinkingOn:model==="midjourney-v9" && read().thinkingOn});
+    prompt.value = text.replace(/(?:^|\s)--(raw|thinking)(?=\s|$)/gi,(all,k)=>{
+      if (k.toLowerCase()==="raw") write({...read(),rawOn:true});
+      else if(model==="midjourney-v9") write({...read(),thinkingOn:true});
+      else return all;
+      return "";
+    }).replace(/(?:^|\s)--(p|ar|sref|sw|chaos|c|stylize|s|weird|w|seed)\s+([^\s-]\S*)/gi,(all,k,v)=>{
+      k=k.toLowerCase();
+      k=({p:"profile",s:"stylize",c:"chaos",w:"weird"})[k] || k;
+      if (k==="ar") {
+        if (!Array.from(el("ratioSelect").options).some(o=>o.value===v)) return all;
+        write({...read(),selectedRatio:v});
+      } else if (k==="sref" || k==="profile") setValues({[k]:v});
+      else if (!/^\d+$/.test(v) || +v>limits[k]) return all;
+      else if (k==="seed") seed=+v;
+      else setValues({[k]:v});
+      return "";
+    }).trim();
+    sync();
+    notice(prompt.value.includes("--") ? "未识别或不兼容的参数已保留" : "参数已填入，可撤销");
+  };
   el("styleUndo").onclick = () => {
+    if (!previous) return;
     resume(previous);
     previous = null;
     sync();
@@ -2818,6 +2845,30 @@ const library = mountStyleLibrary({
   fields: {profile:"pInput",sref:"srefInput",sw:"swInput",negative_prompt:"negInput",stylize:"stylizeInput",chaos:"chaosInput",weird:"weirdInput"},
   sync: syncRailUI, apiMart:false
 });
+$("ratioSelect").onchange = e => { state.selectedRatio = e.target.value; };
+$("speedSelect").onchange = e => { state.selectedSpeed = e.target.value; };
+$("chaosInput").oninput = e => { $("chaosValue").value = e.target.value; };
+$("basePick").onclick = () => $("localFileInput").click();
+$("expandPrompt").onclick = e => {
+  const expanded = $("promptInput").classList.toggle("expanded");
+  e.target.textContent = expanded ? "收起" : "展开";
+};
+$("historyFlow").onclick = () => goRoute(ROOT+"works");
+$("workDetail").onclick = () => {
+  $("workSummary").textContent = $("stageMeta").textContent;
+  $("workPrompt").textContent = activeTask()?.prompt || "";
+  $("workDialog").showModal();
+};
+$("asReference").onclick = () => {
+  const t = activeTask(), idx = state.selectedCellIdx+1;
+  if (!t) return;
+  if (library.original() && !state.studioRefs.length) return notice("请先指定编辑原图");
+  if (state.studioRefs.length >= 4) return notice("参考图已满");
+  library.remember();
+  state.studioRefs.push({type:"work",sourceCallId:t.call.call_id,outputIdx:idx,artifactId:candidateArtifactId(t,idx),
+    mediaCallId:t.call.call_id,mediaKind:"output",mediaIdx:idx});
+  syncRailUI();
+};
 const host = window.$wujie?.props?.dashboardHost;
 const subscriptions = [];
 

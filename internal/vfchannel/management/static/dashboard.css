@@ -1,5 +1,5 @@
 :root {
-  --rail-width: 352px;
+  --rail-width: clamp(346px, 32vw, 415px);
   --bg: #eef2ef;
   --rail-bg: #f5f8f6;
   --panel: #ffffff;
@@ -1883,3 +1883,69 @@ dialog::backdrop {
 }
 
 .stage-topbar .vf-row[hidden] { display:none }
+
+/* v0.3 creation rail and result actions */
+.create-rail,.rail-footer { background:var(--panel);font-size:13px }
+.rail-scroll { padding:0 15px;gap:0 }
+.rail-scroll > * { flex:none;min-width:0;background:none;border:0;border-radius:0;border-bottom:1px solid var(--line);padding:15px 0 12px }
+.rail-scroll > .vf-style { padding-top:12px }
+.rail-mode-tabs,.stage-view-switch { background:none;gap:7px;padding:0;border:none }
+.rail-mode-tab,.stage-view-btn,.control-line button,.control-line select,.control-line input:not([type=range]),.result-tools .btn,.rail-footer .btn,.vf-models button { background:var(--panel);border:1px solid var(--line-strong);border-radius:7px;color:var(--ink);height:34px;font:inherit;padding:0 9px }
+.rail-mode-tab.active,.stage-view-btn.active,.control-line button.on { background:var(--accent-soft);color:var(--accent);border-color:var(--accent);box-shadow:none }
+.vf-models { margin:9px 0 0;gap:7px }
+.vf-models button { height:53px }
+.create-rail .vf-models button[aria-pressed=true],.result-tools .btn.primary { background:var(--accent);color:var(--accent-ink);border-color:var(--accent);font-weight:700 }
+.rail-box-head { display:flex;align-items:center;gap:7px;margin-bottom:10px;min-height:20px;justify-content:flex-start }
+.rail-box-head small { color:var(--muted);font-size:12px }
+.rail-box-head .text-action:first-of-type,.rail-box-head .inline-actions { margin-left:auto }
+.create-rail .text-action,.result-tools .text-action { color:var(--accent);font-size:13px }
+.prompt-box { gap:0;min-height:0 }
+#promptInput { flex:none;height:114px;min-height:80px;resize:vertical;padding:12px;background:var(--rail-bg);border:1px solid var(--line-strong);border-radius:8px }
+#promptInput.expanded { height:320px }
+#promptInput:focus { border-color:var(--accent) }
+.mention-chips:empty { display:none }
+.ref-tiles { display:flex;gap:7px;flex-wrap:wrap }
+.ref-tile,.style-tile { width:72px;height:58px;position:relative;flex:none }
+.style-tile .ref-tile { display:block;padding:0 }
+.style-tile:has(input:not([hidden])) { height:82px }
+.style-tile input { width:100%;accent-color:var(--accent) }
+.style-tile .ref-tag-badge { left:auto;right:3px;background:#000a }
+.control-line { display:flex;gap:7px;align-items:center;margin-top:9px;flex-wrap:wrap }
+.control-line input { min-width:0;flex:1;accent-color:var(--accent) }
+#routeHint:not(:empty) { margin-top:5px;color:var(--warn) }
+.param-card { gap:0 }
+.param-card .rail-box-head + .control-line { margin-top:0 }
+.param-card details { margin-top:10px }
+.param-card summary { cursor:pointer }
+#moreSettings > :not(summary,[hidden]) { display:block;margin-top:10px }
+#moreSettings .adv-grid-3 { display:grid;grid-template-columns:1fr 1fr }
+.rail-footer { flex-flow:row wrap;align-items:center;padding:12px 15px }
+.submit-feedback { flex-basis:100% }
+.rail-footer .generate-cta { flex:1;height:42px }
+.result-tools { display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:13px }
+.result-tools #asReference { margin-left:auto }
+#reuseTools .vf-row { margin:0 }
+#reuseTools [hidden] { display:none }
+#workDialog { width:min(520px,90vw);background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:14px;overflow-wrap:anywhere }
+#workDialog form { float:right }
+#workDialog::backdrop { background:#0006 }
+@media(max-height:950px) {
+ .rail-scroll > * { padding:8px 0 }
+ .rail-box-head { margin-bottom:5px }
+ #promptInput:not(.expanded) { height:84px }
+ .control-line { margin-top:6px }
+}
+
+.create-rail .vf-style button.rail-mode-tab.active { background:var(--accent-soft);color:var(--accent);border-color:var(--accent) }
+.create-rail .vf-style button:not(.active,[aria-pressed=true]):not(:hover) { background:var(--panel) }
+.create-rail .vf-style button.rail-mode-tab { padding:0 9px }
+.create-rail small { font-weight:400 }
+#baseTile:empty { display:none }
+#baseBox[hidden] { display:none }
+@media(max-width:700px) {
+ .studio-stage-pane .result-tools { gap:4px }
+ .studio-stage-pane .result-tools button { padding:0 5px }
+ .ref-tiles { gap:4px }
+ .ref-tile,.style-tile { max-width:calc((100% - 12px)/4) }
+ .style-tile .ref-tile { max-width:100% }
+}
