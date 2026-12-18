@@ -458,6 +458,11 @@ func TestDashboardVersionMatchesRootAndThreePageWorkbenchAssets(t *testing.T) {
 		}
 	}
 	js := invoke(h, "GET", "/dashboard.js", "").Body.String()
+	for _, id := range []string{"styleOpen", "myProfiles", "saveProfile", "clearProfile"} {
+		if strings.Contains(html, `id="`+id+`"`) {
+			t.Fatalf("unexpected inline code shortcut %q", id)
+		}
+	}
 	// Keep the approved creation rail in reading order, outside advanced settings.
 	previous := -1
 	for _, id := range []string{"modeCreateBtn", "parsePrompt", "promptInput", "refBox", "styleBox", "styleSlots", "srefInput", "profileBox", "pInput", "saveCombo", "chaosInput", "moreSettings", "styleUndo", "submitBtn", "stageCanvasBox", "reuseTools", "editCurrentCellBtn", "filmstrip"} {

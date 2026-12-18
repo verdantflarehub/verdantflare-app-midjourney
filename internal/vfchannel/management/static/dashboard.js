@@ -2691,20 +2691,12 @@ function mountStyleLibrary({ read, write, sync, fields, project, apiMart, active
     message(cards.childElementCount ? "" : "暂无匹配风格");
   }
   let createKind = "";
-  function browse(filter="",create="") {
+  el("saveCombo").onclick = () => {
     el("styleQuery").value = "";
     el("styleStars").checked = false;
-    el("styleFilter").value = filter;
-    createKind = create;
+    el("styleFilter").value = "combo";
+    createKind = "combo";
     goRoute(ROOT + "styles");
-  }
-  el("styleOpen").onclick = () => browse();
-  el("myProfiles").onclick = () => browse("profile");
-  el("saveCombo").onclick = () => browse("combo","combo");
-  el("clearProfile").onclick = () => { remember(); el("pInput").value = ""; sync(); };
-  el("saveProfile").onclick = () => {
-    if (!el("pInput").value.trim()) return notice("请填写个性化代码");
-    browse("profile","profile");
   };
   const open = guard(async () => {
     editor.hidden = true;
@@ -2822,7 +2814,6 @@ function mountStyleLibrary({ read, write, sync, fields, project, apiMart, active
   document.querySelectorAll(".vf-models button").forEach(b => {
     b.onclick = () => { write({...read(),selectedModel:b.dataset.model}); sync(); };
   });
-  el("styleOpen").hidden = !sdk?.app?.request;
   function beginEdit() {
     write({...read(),studioMode:"edit",selectedModel:"midjourney-v8.2",thinkingOn:false});
     styles = [];
