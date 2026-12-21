@@ -14,17 +14,19 @@ import (
 func TestClassifySubmitError(t *testing.T) {
 	t.Run("softban rejected explicitly", func(t *testing.T) {
 		err := &mjapi.SubmitRejectedError{Kind: "softban", JobID: "6f2aee5a-8820-438c-8ebe-48104c7e8024"}
-		status, transportErr := classifySubmitError("midjourney-v9", err)
-		if status != 422 || transportErr != nil {
-			t.Fatalf("want (422, nil), got (%d, %v)", status, transportErr)
+		status, submitErr := classifySubmitError("midjourney-v9", err)
+		var rej *server.SubmitRejection
+		if status != 422 || !errors.As(submitErr, &rej) || rej.Reason != server.ReasonPromptModerationRejected {
+			t.Fatalf("want (422, %q), got (%d, %v)", server.ReasonPromptModerationRejected, status, submitErr)
 		}
 	})
 
 	t.Run("failure array rejected explicitly", func(t *testing.T) {
 		err := &mjapi.SubmitRejectedError{Kind: "failure", Message: `{"reason":"banned word"}`}
-		status, transportErr := classifySubmitError("midjourney-v9", err)
-		if status != 422 || transportErr != nil {
-			t.Fatalf("want (422, nil), got (%d, %v)", status, transportErr)
+		status, submitErr := classifySubmitError("midjourney-v9", err)
+		var rej *server.SubmitRejection
+		if status != 422 || !errors.As(submitErr, &rej) || rej.Reason != server.ReasonProviderSubmitRejected {
+			t.Fatalf("want (422, %q), got (%d, %v)", server.ReasonProviderSubmitRejected, status, submitErr)
 		}
 	})
 

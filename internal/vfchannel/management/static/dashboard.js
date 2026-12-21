@@ -72,6 +72,17 @@ function formatApiError(code) {
   return ERROR_TEXT[code] || code;
 }
 
+const CALL_REASON_TEXT = {
+  prompt_moderation_rejected: "提示词触发 Midjourney 内容审核拦截，账号正常，请改写提示词后重试 (prompt_moderation_rejected)",
+  provider_submit_rejected: "Midjourney 服务端拒绝本次提交，账号正常，请检查提示词或参数 (provider_submit_rejected)",
+  submit_rejected: "提交被拒绝 (submit_rejected)",
+};
+
+function formatCallReason(code) {
+  if (!code) return "";
+  return CALL_REASON_TEXT[code] || code;
+}
+
 const state = {
   page: "studio",
   manageSub: "accounts",
@@ -785,7 +796,7 @@ function renderStage() {
       ? "任务已入队并由对应会员槽位执行，舞台每 3 秒自动刷新进度…"
       : t.call.state === "acceptance_unknown"
         ? `提交结果未确认（${t.call.reason_code || "submit_unknown"}），请前往「我的作品 → 清理」移出或到「渠道管理 → 人工对账」处理`
-        : `任务未产出图像（原因：${t.call.reason_code || t.call.state}）`;
+        : `任务未产出图像（原因：${formatCallReason(t.call.reason_code) || t.call.state}）`;
     const loadingVisual = running
       ? `<div class="stage-spinner" aria-hidden="true"></div>`
       : "";
@@ -1709,7 +1720,7 @@ async function renderManageOverview(serial) {
                 <td>${esc(gpu)}</td>
                 <td>
                   <span class="spec-chip ${badge.cls}">${esc(badge.text)}</span>
-                  ${item.call.reason_code ? `<span class="muted-caption">${esc(item.call.reason_code)}</span>` : ""}
+                  ${item.call.reason_code ? `<span class="muted-caption">${esc(formatCallReason(item.call.reason_code))}</span>` : ""}
                   ${
                     canReconcile
                       ? `<button type="button" class="btn sm primary" data-reconcile-call="${esc(item.call.call_id)}" data-reconcile-rev="${esc(item.call.revision)}">人工对账</button>`

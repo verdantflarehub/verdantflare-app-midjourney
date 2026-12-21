@@ -131,30 +131,43 @@ func TestInputsBelongToCall(t *testing.T) {
 	}
 }
 func TestWorkerExplicitRejectDoesNotBlockAccount(t *testing.T) {
-	s := fixture(t)
-	s.Root = t.TempDir()
-	ctx := context.Background()
-	rejectWorker := &fakeWorker{status: 422}
-	c, err := s.Submit(ctx, request("softban-rejected"))
-	if err != nil {
-		t.Fatal(err)
+	cases := []struct {
+		name       string
+		submitErr  error
+		wantReason string
+	}{
+		{name: "generic-422", submitErr: nil, wantReason: ReasonSubmitRejected},
+		{name: "prompt-moderation", submitErr: &SubmitRejection{Reason: ReasonPromptModerationRejected}, wantReason: ReasonPromptModerationRejected},
+		{name: "provider-failure", submitErr: &SubmitRejection{Reason: ReasonProviderSubmitRejected}, wantReason: ReasonProviderSubmitRejected},
 	}
-	if err = s.StepAccount(ctx, "default", rejectWorker); err != nil {
-		t.Fatal(err)
-	}
-	c, err = s.Get(ctx, c.ID, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if c.State != "failed" || c.Reason != "submit_rejected" || c.Accepted == nil || *c.Accepted {
-		t.Fatalf("expected failed/submit_rejected/accepted=false, got %+v", c)
-	}
-	// Verify default account was NOT paused with submission_unknown.
-	var pauseJSON string
-	if err = s.Store.DB.QueryRowContext(ctx, "SELECT pause_json FROM accounts WHERE id='default'").Scan(&pauseJSON); err != nil {
-		t.Fatal(err)
-	}
-	if bytes.Contains([]byte(pauseJSON), []byte("submission_unknown")) {
-		t.Fatalf("account should not be blocked with submission_unknown after explicit 422 reject: %s", pauseJSON)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			s := fixture(t)
+			s.Root = t.TempDir()
+			ctx := context.Background()
+			rejectWorker := &fakeWorker{status: 422, err: tc.submitErr}
+			c, err := s.Submit(ctx, request(tc.name))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = s.StepAccount(ctx, "default", rejectWorker); err != nil {
+				t.Fatal(err)
+			}
+			c, err = s.Get(ctx, c.ID, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if c.State != "failed" || c.Reason != tc.wantReason || c.Accepted == nil || *c.Accepted {
+				t.Fatalf("expected failed/%s/accepted=false, got %+v", tc.wantReason, c)
+			}
+			// Verify default account was NOT paused with submission_unknown.
+			var pauseJSON string
+			if err = s.Store.DB.QueryRowContext(ctx, "SELECT pause_json FROM accounts WHERE id='default'").Scan(&pauseJSON); err != nil {
+				t.Fatal(err)
+			}
+			if bytes.Contains([]byte(pauseJSON), []byte("submission_unknown")) {
+				t.Fatalf("account should not be blocked with submission_unknown after explicit 422 reject: %s", pauseJSON)
+			}
+		})
 	}
 }

@@ -164,8 +164,12 @@ func classifySubmitError(model string, err error) (int, error) {
 	}
 	var rej *mjapi.SubmitRejectedError
 	if errors.As(err, &rej) {
-		log.Printf("mj submit rejected by provider: model=%s kind=%s job=%s err=%v", model, rej.Kind, rej.JobID, rej)
-		return 422, nil
+		if rej.Kind == "softban" {
+			log.Printf("mj submit rejected by provider moderation: model=%s reason=%s mj_softban=true job=%s (prompt rejected; account not blocked)", model, server.ReasonPromptModerationRejected, rej.JobID)
+			return 422, &server.SubmitRejection{Reason: server.ReasonPromptModerationRejected}
+		}
+		log.Printf("mj submit rejected by provider: model=%s reason=%s kind=%s job=%s err=%v", model, server.ReasonProviderSubmitRejected, rej.Kind, rej.JobID, rej)
+		return 422, &server.SubmitRejection{Reason: server.ReasonProviderSubmitRejected}
 	}
 	log.Printf("mj submit transport error: model=%s err=%v", model, err)
 	return 0, err

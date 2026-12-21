@@ -3,11 +3,32 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"github.com/ehmo/mj/internal/vfchannel/scheduler"
 	"github.com/ehmo/mj/internal/vfchannel/store"
 	"time"
 )
+
+const (
+	ReasonSubmitRejected           = "submit_rejected"
+	ReasonPromptModerationRejected = "prompt_moderation_rejected"
+	ReasonProviderSubmitRejected   = "provider_submit_rejected"
+)
+
+// SubmitRejection carries a stable reason_code for an explicit 4xx submission
+// rejection (e.g. prompt moderation softban or provider failure[]). Unlike
+// transport errors, it proves non-admission and never triggers submission_unknown.
+type SubmitRejection struct {
+	Reason string
+}
+
+func (e *SubmitRejection) Error() string {
+	if e == nil || e.Reason == "" {
+		return ReasonSubmitRejected
+	}
+	return e.Reason
+}
 
 // Claim is the sole queued -> submitting transition. It persists intent and
 // throttle state before the caller sends exactly one upstream request.
@@ -86,13 +107,18 @@ func (s *Service) SubmissionResult(ctx context.Context, id, job string, status i
 		state, reason := "acceptance_unknown", "submit_unknown"
 		var accepted any
 		var finished any
+		var rej *SubmitRejection
+		explicitReject := errors.As(transportErr, &rej)
 		if transportErr == nil && status >= 200 && status < 300 && job != "" {
 			state = "running"
 			reason = ""
 			accepted = true
-		} else if transportErr == nil && status >= 400 && status < 500 {
+		} else if (transportErr == nil || explicitReject) && status >= 400 && status < 500 {
 			state = "failed"
-			reason = "submit_rejected"
+			reason = ReasonSubmitRejected
+			if explicitReject && rej != nil && rej.Reason != "" {
+				reason = rej.Reason
+			}
 			accepted = false
 			finished = store.Stamp()
 		}
