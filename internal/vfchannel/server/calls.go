@@ -326,7 +326,27 @@ func validateStudioAdmission(r Request) error {
 	}
 }
 
+// ValidateEditSource also protects workers restoring previously queued calls.
+func (r Request) ValidateEditSource() error {
+	if !strings.HasSuffix(r.Capability, ".edit") {
+		return nil
+	}
+	sources := 0
+	for _, in := range r.Inputs {
+		if in.Role == "source" {
+			sources++
+		}
+	}
+	if sources != 1 {
+		return failure("invalid_field", 422)
+	}
+	return nil
+}
+
 func validate(r Request) error {
+	if err := r.ValidateEditSource(); err != nil {
+		return err
+	}
 	var p struct {
 		AR           string `json:"ar"`
 		HD           bool   `json:"hd"`

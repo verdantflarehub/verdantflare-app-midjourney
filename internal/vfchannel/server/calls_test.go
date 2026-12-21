@@ -204,3 +204,33 @@ func TestPromptsNeverExpireAfter24h(t *testing.T) {
 		}
 	}
 }
+
+func TestEditSourceAdmission(t *testing.T) {
+	images, err := (&fakeWorker{}).Download(context.Background(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name    string
+		roles   []string
+		wantErr bool
+	}{
+		{"source", []string{"source"}, false},
+		{"source with reference", []string{"source", "image_prompt"}, false},
+		{"reference only", []string{"image_prompt"}, true},
+		{"duplicate source", []string{"source", "source"}, true},
+		{"no input", nil, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := request("edit")
+			r.Capability = "mj.v8_2.edit"
+			r.Parameters["speed"] = "fast"
+			for i, role := range tc.roles {
+				r.Inputs = append(r.Inputs, Input{Role: role, Ordinal: i, Bytes: images[0]})
+			}
+			if err := validate(r); (err != nil) != tc.wantErr {
+				t.Fatalf("validate: %v", err)
+			}
+		})
+	}
+}

@@ -24,6 +24,7 @@ func AspectRatio(w, h int) string {
 // stealth are NOT here — they go in the submit-jobs `f` envelope. Optional
 // numeric fields are pointers so "unset" is distinct from a zero value.
 type Params struct {
+	EditURL  string   `json:"-"` // Uploaded edit source, never a free-form prompt flag.
 	AR       string   // "W:H"
 	Version  string   // "7", "8", "8.1", "8.2", "9", "niji 6", "niji 7", "niji 8"
 	Stylize  *int     // 0..1000
@@ -135,6 +136,9 @@ func (p Params) String() string {
 
 	if p.AR != "" {
 		add("--ar", p.AR)
+	}
+	if p.EditURL != "" {
+		add("--edit", p.EditURL)
 	}
 	if p.Version != "" {
 		if m := nijiRE.FindStringSubmatch(p.Version); m != nil {

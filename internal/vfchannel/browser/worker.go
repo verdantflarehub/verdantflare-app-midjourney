@@ -87,7 +87,15 @@ func (w Worker) Submit(ctx context.Context, r server.Request) (string, int, erro
 		log.Printf("mj submit rejected locally: model=%s err=%v", r.Model, err)
 		return "", 422, nil
 	}
+	if err := r.ValidateEditSource(); err != nil {
+		return "", 422, nil
+	}
+	editing := strings.HasSuffix(r.Capability, ".edit")
 	promptText := p.Prompt
+	if editing {
+		promptText = strings.ReplaceAll(promptText, "@底图", "底图")
+	}
+	imageCount := 0
 	var prependURLs []string
 	styleIndex := 0
 	if len(r.Inputs) > 0 {
@@ -111,6 +119,13 @@ func (w Worker) Submit(ctx context.Context, r server.Request) (string, int, erro
 				styleIndex++
 				continue
 			}
+			if editing && in.Role == "source" {
+				// Only --edit binds the source. Repeating its URL changes the image prompt.
+				params.EditURL = u
+				promptText = strings.ReplaceAll(promptText, fmt.Sprintf("@图片%d", idx+1), "底图")
+				continue
+			}
+			imageCount++
 			replaced := false
 			if idx == 0 && strings.Contains(promptText, "@底图") {
 				promptText = strings.ReplaceAll(promptText, "@底图", u)
@@ -133,7 +148,7 @@ func (w Worker) Submit(ctx context.Context, r server.Request) (string, int, erro
 	if styleIndex > 0 {
 		params.Sref = []string{strings.Join(params.Sref, " ")}
 	}
-	job, err := w.Client.Imagine(ctx, mjclient.ImagineReq{Prompt: promptText, ImagePrompts: prependURLs, ImageCount: len(r.Inputs) - styleIndex, StyleCount: styleIndex, Params: params, Mode: mjapi.Mode(p.Speed), Private: p.Stealth})
+	job, err := w.Client.Imagine(ctx, mjclient.ImagineReq{Prompt: promptText, ImagePrompts: prependURLs, ImageCount: imageCount, StyleCount: styleIndex, Params: params, Mode: mjapi.Mode(p.Speed), Private: p.Stealth})
 	if err != nil {
 		status, transportErr := classifySubmitError(r.Model, err)
 		return "", status, transportErr
