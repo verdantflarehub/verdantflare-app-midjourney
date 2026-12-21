@@ -1,6 +1,9 @@
 package mjapi
 
-import "testing"
+import (
+	"errors"
+	"testing"
+)
 
 // Fixtures mirror the live-captured shapes (spec §18), redacted.
 
@@ -64,15 +67,22 @@ func TestParseSubmitOK(t *testing.T) {
 }
 
 func TestParseSubmitFailure(t *testing.T) {
-	if _, err := ParseSubmitResponse([]byte(`{"success":[],"failure":[{"reason":"banned word"}]}`)); err == nil {
-		t.Error("expected error on failure[]")
+	var rej *SubmitRejectedError
+	_, err := ParseSubmitResponse([]byte(`{"success":[],"failure":[{"reason":"banned word"}]}`))
+	if !errors.As(err, &rej) || rej.Kind != "failure" {
+		t.Errorf("expected SubmitRejectedError(failure), got %v", err)
 	}
-	if _, err := ParseSubmitResponse([]byte(`{"success":[],"failure":[]}`)); err == nil {
+	_, err = ParseSubmitResponse([]byte(`{"success":[],"failure":[]}`))
+	if err == nil {
 		t.Error("expected error on empty success")
 	}
+	if errors.As(err, &rej) {
+		t.Errorf("empty success should not be SubmitRejectedError, got %+v", rej)
+	}
 	softban := `{"success":[{"job_id":"x","softban":true}],"failure":[]}`
-	if _, err := ParseSubmitResponse([]byte(softban)); err == nil {
-		t.Error("expected error on softban")
+	_, err = ParseSubmitResponse([]byte(softban))
+	if !errors.As(err, &rej) || rej.Kind != "softban" || rej.JobID != "x" {
+		t.Errorf("expected SubmitRejectedError(softban, x), got %v", err)
 	}
 }
 

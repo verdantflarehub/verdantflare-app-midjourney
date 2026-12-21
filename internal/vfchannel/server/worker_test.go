@@ -17,13 +17,17 @@ import (
 type fakeWorker struct {
 	submits   atomic.Int32
 	downloads atomic.Int32
+	status    int
 	err       error
 }
 
 func (w *fakeWorker) Submit(context.Context, Request) (string, int, error) {
 	w.submits.Add(1)
 	if w.err != nil {
-		return "", 0, w.err
+		return "", w.status, w.err
+	}
+	if w.status >= 400 {
+		return "", w.status, nil
 	}
 	return "job", 200, nil
 }
@@ -124,5 +128,33 @@ func TestInputsBelongToCall(t *testing.T) {
 	}
 	if _, err = os.Stat(filepath.Join(s.Root, "accounts", "default", "inputs")); !os.IsNotExist(err) {
 		t.Fatal("input stored under account")
+	}
+}
+func TestWorkerExplicitRejectDoesNotBlockAccount(t *testing.T) {
+	s := fixture(t)
+	s.Root = t.TempDir()
+	ctx := context.Background()
+	rejectWorker := &fakeWorker{status: 422}
+	c, err := s.Submit(ctx, request("softban-rejected"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.StepAccount(ctx, "default", rejectWorker); err != nil {
+		t.Fatal(err)
+	}
+	c, err = s.Get(ctx, c.ID, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.State != "failed" || c.Reason != "submit_rejected" || c.Accepted == nil || *c.Accepted {
+		t.Fatalf("expected failed/submit_rejected/accepted=false, got %+v", c)
+	}
+	// Verify default account was NOT paused with submission_unknown.
+	var pauseJSON string
+	if err = s.Store.DB.QueryRowContext(ctx, "SELECT pause_json FROM accounts WHERE id='default'").Scan(&pauseJSON); err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains([]byte(pauseJSON), []byte("submission_unknown")) {
+		t.Fatalf("account should not be blocked with submission_unknown after explicit 422 reject: %s", pauseJSON)
 	}
 }

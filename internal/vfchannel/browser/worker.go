@@ -19,7 +19,8 @@ func (w Worker) Submit(ctx context.Context, r server.Request) (string, int, erro
 	switch r.Capability {
 	case "mj.v9.generate", "mj.v8_2.generate", "mj.v8_2.edit", "mj.niji_8.generate", "mj.niji_8.edit":
 	default:
-		return "", 422, fmt.Errorf("capability not executable")
+		log.Printf("mj submit rejected locally: capability=%s model=%s err=capability not executable", r.Capability, r.Model)
+		return "", 422, nil
 	}
 	var p struct {
 		Prompt       string `json:"prompt"`
@@ -42,10 +43,12 @@ func (w Worker) Submit(ctx context.Context, r server.Request) (string, int, erro
 	}
 	b, err := json.Marshal(r.Parameters)
 	if err != nil {
-		return "", 422, err
+		log.Printf("mj submit rejected locally: model=%s err=%v", r.Model, err)
+		return "", 422, nil
 	}
 	if err = json.Unmarshal(b, &p); err != nil {
-		return "", 422, err
+		log.Printf("mj submit rejected locally: model=%s err=%v", r.Model, err)
+		return "", 422, nil
 	}
 	version := "9"
 	switch r.Model {
@@ -81,7 +84,8 @@ func (w Worker) Submit(ctx context.Context, r server.Request) (string, int, erro
 		Profile:  strings.TrimSpace(p.Personalize),
 	}
 	if _, err = params.Validate(); err != nil {
-		return "", 422, err
+		log.Printf("mj submit rejected locally: model=%s err=%v", r.Model, err)
+		return "", 422, nil
 	}
 	promptText := p.Prompt
 	var prependURLs []string
@@ -100,7 +104,8 @@ func (w Worker) Submit(ctx context.Context, r server.Request) (string, int, erro
 			}
 			if in.Role == "style" {
 				if styleIndex >= len(p.StyleWeights) {
-					return "", 422, errors.New("invalid_style_references")
+					log.Printf("mj submit rejected locally: model=%s err=invalid_style_references", r.Model)
+					return "", 422, nil
 				}
 				params.Sref = append(params.Sref, fmt.Sprintf("%s::%d", u, p.StyleWeights[styleIndex]))
 				styleIndex++
@@ -122,22 +127,33 @@ func (w Worker) Submit(ctx context.Context, r server.Request) (string, int, erro
 		}
 	}
 	if styleIndex != len(p.StyleWeights) {
-		return "", 422, errors.New("invalid_style_references")
+		log.Printf("mj submit rejected locally: model=%s err=invalid_style_references", r.Model)
+		return "", 422, nil
 	}
 	if styleIndex > 0 {
 		params.Sref = []string{strings.Join(params.Sref, " ")}
 	}
 	job, err := w.Client.Imagine(ctx, mjclient.ImagineReq{Prompt: promptText, ImagePrompts: prependURLs, ImageCount: len(r.Inputs) - styleIndex, StyleCount: styleIndex, Params: params, Mode: mjapi.Mode(p.Speed), Private: p.Stealth})
 	if err != nil {
-		var api *mjclient.APIError
-		if errors.As(err, &api) {
-			log.Printf("mj submit rejected: status=%d model=%s path=%s body=%s", api.Status, r.Model, api.Path, api.Body)
-			return "", api.Status, nil
-		}
-		log.Printf("mj submit transport error: model=%s err=%v", r.Model, err)
-		return "", 0, err
+		status, transportErr := classifySubmitError(r.Model, err)
+		return "", status, transportErr
 	}
 	return string(job.ID), 200, nil
+}
+
+func classifySubmitError(model string, err error) (int, error) {
+	var api *mjclient.APIError
+	if errors.As(err, &api) {
+		log.Printf("mj submit rejected: status=%d model=%s path=%s body=%s", api.Status, model, api.Path, api.Body)
+		return api.Status, nil
+	}
+	var rej *mjapi.SubmitRejectedError
+	if errors.As(err, &rej) {
+		log.Printf("mj submit rejected by provider: model=%s kind=%s job=%s err=%v", model, rej.Kind, rej.JobID, rej)
+		return 422, nil
+	}
+	log.Printf("mj submit transport error: model=%s err=%v", model, err)
+	return 0, err
 }
 func (w Worker) job(ctx context.Context, id string) (mjapi.Job, error) {
 	jobs, err := w.Client.Status(ctx, mjapi.JobID(id))

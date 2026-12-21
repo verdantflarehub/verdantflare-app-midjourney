@@ -208,15 +208,30 @@ type submitJob struct {
 	} `json:"meta"`
 }
 
-// ParseSubmitResponse maps a /api/submit-jobs response to jobs. It returns an
-// error if the server reported any failure, or if a job is softbanned.
+// SubmitRejectedError indicates /api/submit-jobs returned a valid response
+// explicitly rejecting the submission (softban / prompt moderation / failure[]).
+type SubmitRejectedError struct {
+	Kind    string // "softban" or "failure"
+	JobID   string
+	Message string
+}
+
+func (e *SubmitRejectedError) Error() string {
+	if e.Kind == "softban" {
+		return fmt.Sprintf("submit-jobs softban for job %s (prompt rejected)", e.JobID)
+	}
+	return fmt.Sprintf("submit-jobs failed: %s", e.Message)
+}
+
+// ParseSubmitResponse maps a /api/submit-jobs response to jobs. It returns a
+// *SubmitRejectedError if the server reported any failure or softban.
 func ParseSubmitResponse(raw []byte) ([]Job, error) {
 	var e submitEnvelope
 	if err := json.Unmarshal(raw, &e); err != nil {
 		return nil, fmt.Errorf("parse submit-jobs: %w", err)
 	}
 	if len(e.Failure) > 0 {
-		return nil, fmt.Errorf("submit-jobs failed: %s", string(e.Failure[0]))
+		return nil, &SubmitRejectedError{Kind: "failure", Message: string(e.Failure[0])}
 	}
 	if len(e.Success) == 0 {
 		return nil, fmt.Errorf("submit-jobs returned no jobs")
@@ -224,7 +239,7 @@ func ParseSubmitResponse(raw []byte) ([]Job, error) {
 	jobs := make([]Job, 0, len(e.Success))
 	for _, s := range e.Success {
 		if s.Softban {
-			return nil, fmt.Errorf("submit-jobs softban for job %s (prompt rejected)", s.JobID)
+			return nil, &SubmitRejectedError{Kind: "softban", JobID: s.JobID}
 		}
 		jobs = append(jobs, Job{
 			ID:         JobID(s.JobID),
