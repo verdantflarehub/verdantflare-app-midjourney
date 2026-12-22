@@ -272,6 +272,13 @@ html[data-theme="light"] .page-tab:not(.active) .tab-badge {
   outline: none;
 }
 
+.select.sm {
+  height: 26px;
+  padding: 0 8px;
+  font-size: 12px;
+  border-radius: 7px;
+}
+
 .search-input {
   min-width: 220px;
 }

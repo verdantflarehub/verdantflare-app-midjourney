@@ -176,7 +176,7 @@ func (s *Store) Write(ctx context.Context, fn func(*Tx) error) error {
 }
 func Stamp() string { return time.Now().UTC().Format(time.RFC3339Nano) }
 
-const DefaultPolicy = `{"min_submit_gap_seconds":12,"daily_submit_limit":100,"max_inflight_jobs":1,"allow_turbo":false,"on_submission_unknown":"pause","post_takeover_grace_seconds":60,"rate_limit_pause_threshold":3,"cooldown_minutes":0,"default_speed":"relax"}`
+const DefaultPolicy = `{"min_submit_gap_seconds":12,"daily_submit_limit":100,"max_inflight_jobs":1,"allow_turbo":false,"on_submission_unknown":"pause","post_takeover_grace_seconds":60,"rate_limit_pause_threshold":3,"cooldown_minutes":0,"default_speed":"fast"}`
 
 type Conflict struct{ Code string }
 

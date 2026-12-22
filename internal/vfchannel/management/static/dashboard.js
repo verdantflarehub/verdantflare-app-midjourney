@@ -1414,7 +1414,7 @@ async function renderManageAccountDetail(id, serial) {
             <label class="field">
               <span>默认速度</span>
               <select name="default_speed">
-                ${["relax", "fast", "turbo"]
+                ${["fast", "relax", "turbo"]
                   .map(
                     (sp) =>
                       `<option value="${sp}" ${a.policy?.default_speed === sp ? "selected" : ""}>${sp}</option>`,
@@ -1588,11 +1588,14 @@ async function renderManageOverview(serial) {
             const proxyText =
               a.proxy_url || (state.proxies?.default ? `默认出口 (${state.proxies.default})` : "默认出口");
             const takeover = Boolean(a.pause?.holds?.human_operating);
+            const defaultSpeed = String(a.policy?.default_speed || "fast").toLowerCase();
+            const speedOptions = a.policy?.allow_turbo || defaultSpeed === "turbo" ? ["fast", "relax", "turbo"] : ["fast", "relax"];
             return `<article class="panel-card">
               <div class="panel-head">
                 <div class="panel-title-row">
                   <strong class="panel-title"><a href="${ROOT}accounts/${encodeURIComponent(a.account_id)}">${esc(a.label)}</a></strong>
                   <span class="spec-chip ${accountStatusClass(a)}">${esc(accountStatusText(a))}</span>
+                  <span class="spec-chip ${defaultSpeed === "fast" ? "ok" : ""}">默认 ${esc(speedDisplay(defaultSpeed))}</span>
                   <span class="spec-chip num">优先级 ${esc(a.priority)}</span>
                 </div>
                 <div class="bar-group">
@@ -1620,6 +1623,14 @@ async function renderManageOverview(serial) {
               <div class="panel-foot">
                 <span class="num">出口：${esc(proxyText)}</span>
                 <div class="bar-group">
+                  <select class="select sm" data-default-speed="${esc(a.account_id)}" aria-label="默认速度">
+                    ${speedOptions
+                      .map(
+                        (sp) =>
+                          `<option value="${sp}" ${defaultSpeed === sp ? "selected" : ""}>默认 ${esc(speedDisplay(sp))}</option>`,
+                      )
+                      .join("")}
+                  </select>
                   <button type="button" class="btn sm" data-toggle-takeover="${esc(a.account_id)}">${takeover ? "结束接管" : "人工接管"}</button>
                   <a class="btn sm" href="${ROOT}accounts/${encodeURIComponent(a.account_id)}">风控与详情</a>
                 </div>
@@ -1658,6 +1669,27 @@ async function renderManageOverview(serial) {
           btn.disabled = false;
         }
       };
+    });
+    container.querySelectorAll("[data-default-speed]").forEach((sel) => {
+      const acct = state.accounts.find((x) => x.account_id === sel.dataset.defaultSpeed);
+      if (acct) {
+        sel.onchange = async () => {
+          const prev = String(acct.policy?.default_speed || "fast").toLowerCase();
+          const nextSpeed = sel.value;
+          if (nextSpeed === prev) return;
+          sel.disabled = true;
+          try {
+            const nextPolicy = { ...(acct.policy || {}), default_speed: nextSpeed };
+            await accountAction(acct, "policy", { policy: nextPolicy }, "PUT");
+            notice(`默认速度已切换为 ${speedDisplay(nextSpeed)}`);
+          } catch (e) {
+            sel.value = prev;
+            notice(e.message);
+          } finally {
+            sel.disabled = false;
+          }
+        };
+      }
     });
     container.querySelectorAll("[data-toggle-takeover]").forEach((btn) => {
       const acct = state.accounts.find((x) => x.account_id === btn.dataset.toggleTakeover);

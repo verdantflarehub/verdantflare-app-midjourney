@@ -20,7 +20,7 @@ type Policy struct {
 }
 
 func ParsePolicy(raw json.RawMessage) (Policy, error) {
-	p := Policy{Speed: "relax", Threshold: 3, Grace: 60, Unknown: "pause"}
+	p := Policy{Speed: "fast", Threshold: 3, Grace: 60, Unknown: "pause"}
 	d := json.NewDecoder(bytes.NewReader(raw))
 	d.DisallowUnknownFields()
 	if err := d.Decode(&p); err != nil {

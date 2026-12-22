@@ -162,7 +162,7 @@ func (s *Service) Submit(ctx context.Context, r Request) (Call, error) {
 	}
 	if _, ok := r.Parameters["speed"]; !ok {
 		r.defaultSpeed = true
-		r.Parameters["speed"] = "relax"
+		r.Parameters["speed"] = "fast"
 	}
 	hash, e := requestHash(r)
 	if e != nil {
@@ -224,7 +224,7 @@ func (s *Service) Submit(ctx context.Context, r Request) (Call, error) {
 		} else if s.Estimate != nil {
 			estimate, upper = s.Estimate(r)
 		}
-		if r.Source == "studio-ui" && estimate == "" {
+		if estimate == "" {
 			if upper != "" {
 				estimate = upper
 			} else if r.Parameters["speed"] == "turbo" {
