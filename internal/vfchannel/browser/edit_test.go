@@ -1,9 +1,12 @@
 package browser
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"image"
+	"image/png"
 	"strings"
 	"testing"
 
@@ -81,5 +84,62 @@ func TestEditRequiresOneSourceBeforeUpload(t *testing.T) {
 		if status != 422 || err != nil {
 			t.Fatalf("inputs=%v status=%d err=%v", inputs, status, err)
 		}
+	}
+}
+
+func TestSelectWithReference(t *testing.T) {
+	encode := func(values ...byte) []byte {
+		img := image.NewGray(image.Rect(0, 0, len(values), 1))
+		copy(img.Pix, values)
+		var b bytes.Buffer
+		if err := png.Encode(&b, img); err != nil {
+			t.Fatal(err)
+		}
+		return b.Bytes()
+	}
+	for _, tc := range []struct {
+		name  string
+		mask  []byte
+		valid bool
+	}{
+		{"valid", encode(255, 0), true}, {"empty", encode(0, 0), false}, {"full", encode(255, 255), false},
+		{"size", encode(0), false}, {"partial", encode(1, 0), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			page := &capturePage{}
+			w := Worker{Client: mjclient.NewWithConn(page, mjclient.Config{})}
+			r := server.Request{Model: "midjourney-v8.2", Capability: "mj.v8_2.inpaint",
+				Parameters: map[string]any{"mode": "inpaint", "speed": "fast", "prompt": "match face"},
+				Inputs:     []server.Input{{Role: "source", Bytes: encode(12, 90)}, {Role: "mask", Ordinal: 1, Bytes: tc.mask}, {Role: "image_prompt", Ordinal: 2, Bytes: encode(42, 43)}}}
+			_, code, err := w.Submit(context.Background(), r)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !tc.valid {
+				if code != 422 || page.uploads != 0 {
+					t.Fatalf("unexpected %d uploads %d", code, page.uploads)
+				}
+				return
+			}
+			if code != 200 || page.images != 0 || page.uploads != 2 || page.prompt != "match face --edit https://example.org/1 https://example.org/2 --v 8.2" {
+				t.Fatalf("%d %+v", code, page)
+			}
+			r.Inputs = r.Inputs[:2]
+			if r.ValidateEditSource() == nil {
+				t.Fatal("accepted missing identity")
+			}
+		})
+	}
+}
+
+func TestEditAddKeepsOriginalSource(t *testing.T) {
+	page := &capturePage{}
+	w := Worker{Client: mjclient.NewWithConn(page, mjclient.Config{})}
+	r := server.Request{Capability: "mj.v8_2.edit", Model: "midjourney-v8.2",
+		Parameters: map[string]any{"mode": "edit_add", "prompt": "match face", "speed": "fast"},
+		Inputs:     []server.Input{{Role: "source"}, {Role: "image_prompt", Ordinal: 1}}}
+	_, code, err := w.Submit(context.Background(), r)
+	if err != nil || code != 200 || page.images != 0 || page.prompt != "match face --edit https://example.org/1 https://example.org/2 --v 8.2" {
+		t.Fatalf("unexpected %d %+v %v", code, page, err)
 	}
 }

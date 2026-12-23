@@ -1,10 +1,12 @@
 package browser
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image/png"
 	"log"
 	"strings"
 
@@ -17,7 +19,7 @@ type Worker struct{ Client *mjclient.Client }
 
 func (w Worker) Submit(ctx context.Context, r server.Request) (string, int, error) {
 	switch r.Capability {
-	case "mj.v9.generate", "mj.v8_2.generate", "mj.v8_2.edit", "mj.niji_8.generate", "mj.niji_8.edit":
+	case "mj.v8_2.inpaint", "mj.v9.generate", "mj.v8_2.generate", "mj.v8_2.edit", "mj.niji_8.generate", "mj.niji_8.edit":
 	default:
 		log.Printf("mj submit rejected locally: capability=%s model=%s err=capability not executable", r.Capability, r.Model)
 		return "", 422, nil
@@ -90,7 +92,20 @@ func (w Worker) Submit(ctx context.Context, r server.Request) (string, int, erro
 	if err := r.ValidateEditSource(); err != nil {
 		return "", 422, nil
 	}
-	editing := strings.HasSuffix(r.Capability, ".edit")
+	selectEdit := r.Capability == "mj.v8_2.inpaint"
+	if selectEdit {
+		// Work on a copy. Persisted inputs retain their original hashes for recovery.
+		canvas, err := mjclient.SelectionPNG(r.Inputs[0].Bytes, r.Inputs[1].Bytes)
+		if err != nil {
+			return "", 422, nil
+		}
+		var buf bytes.Buffer
+		if err := png.Encode(&buf, canvas); err != nil {
+			return "", 422, nil
+		}
+		r.Inputs = []server.Input{{Role: "source", MIME: "image/png", Bytes: buf.Bytes()}, r.Inputs[2]}
+	}
+	editing := selectEdit || strings.HasSuffix(r.Capability, ".edit")
 	promptText := p.Prompt
 	if editing {
 		promptText = strings.ReplaceAll(promptText, "@底图", "底图")
@@ -123,6 +138,11 @@ func (w Worker) Submit(ctx context.Context, r server.Request) (string, int, erro
 				// Only --edit binds the source. Repeating its URL changes the image prompt.
 				params.EditURL = u
 				promptText = strings.ReplaceAll(promptText, fmt.Sprintf("@图片%d", idx+1), "底图")
+				continue
+			}
+			if selectEdit || (p.Mode == "edit_add" && in.Role == "image_prompt") {
+				// Edit attachments belong together after --edit, never as image prompts.
+				params.EditURL += " " + u
 				continue
 			}
 			imageCount++

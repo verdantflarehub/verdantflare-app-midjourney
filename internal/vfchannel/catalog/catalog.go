@@ -94,6 +94,9 @@ func executable(c Capability) bool {
 			(c.ID == "mj.v8_2.generate" && c.Model == "midjourney-v8.2") ||
 			(c.ID == "mj.niji_8.generate" && c.Model == "midjourney-niji-8")
 	}
+	if c.Operation == "image.inpaint" {
+		return c.ID == "mj.v8_2.inpaint" && c.Model == "midjourney-v8.2"
+	}
 	if c.Operation == "image.edit" {
 		return (c.ID == "mj.v8_2.edit" && c.Model == "midjourney-v8.2") ||
 			(c.ID == "mj.niji_8.edit" && c.Model == "midjourney-niji-8")

@@ -1,9 +1,12 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"github.com/ehmo/mj/internal/vfchannel/store"
+	"image"
+	"image/png"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -232,5 +235,38 @@ func TestEditSourceAdmission(t *testing.T) {
 				t.Fatalf("validate: %v", err)
 			}
 		})
+	}
+}
+
+func TestSelectedEditAdmissionAndRestore(t *testing.T) {
+	s := fixture(t)
+	s.Root = t.TempDir()
+	r := request("select")
+	r.Capability = "mj.v8_2.inpaint"
+	r.Parameters["mode"] = "inpaint"
+	for i, role := range []string{"source", "mask", "image_prompt"} {
+		var buf bytes.Buffer
+		m := image.NewGray(image.Rect(0, 0, 2, 1))
+		m.Pix[0] = byte(254 + i)
+		if err := png.Encode(&buf, m); err != nil {
+			t.Fatal(err)
+		}
+		r.Inputs = append(r.Inputs, Input{Role: role, Ordinal: i, MIME: "image/png", Bytes: buf.Bytes()})
+	}
+	ctx := context.Background()
+	call, err := s.Submit(ctx, r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restored, err := s.loadRequest(ctx, call.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = restored.ValidateEditSource(); err != nil {
+		t.Fatal(err)
+	}
+	restored.Inputs[1].Role = "image_prompt"
+	if restored.ValidateEditSource() == nil {
+		t.Fatal("mask loss accepted")
 	}
 }

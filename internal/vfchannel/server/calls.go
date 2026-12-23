@@ -328,6 +328,31 @@ func validateStudioAdmission(r Request) error {
 
 // ValidateEditSource also protects workers restoring previously queued calls.
 func (r Request) ValidateEditSource() error {
+	if r.Parameters["mode"] == "edit_add" {
+		if r.Capability != "mj.v8_2.edit" || r.Model != "midjourney-v8.2" || len(r.Inputs) != 2 ||
+			r.Inputs[0].Role != "source" || r.Inputs[0].Ordinal != 0 || r.Inputs[1].Role != "image_prompt" || r.Inputs[1].Ordinal != 1 {
+			return failure("invalid_field", 422)
+		}
+	}
+	if r.Capability == "mj.v8_2.inpaint" {
+		if r.Model != "midjourney-v8.2" || len(r.Inputs) != 3 || r.Parameters["mode"] != "inpaint" {
+			return failure("invalid_field", 422)
+		}
+		for i, role := range []string{"source", "mask", "image_prompt"} {
+			if r.Inputs[i].Role != role || r.Inputs[i].Ordinal != i {
+				return failure("invalid_field", 422)
+			}
+		}
+		return nil
+	}
+	if r.Parameters["mode"] == "inpaint" {
+		return failure("invalid_field", 422)
+	}
+	for _, in := range r.Inputs {
+		if in.Role == "mask" {
+			return failure("invalid_field", 422)
+		}
+	}
 	if !strings.HasSuffix(r.Capability, ".edit") {
 		return nil
 	}
@@ -382,7 +407,7 @@ func validate(r Request) error {
 	if p.Thinking && version != "9" {
 		return failure("unsupported_parameter", 422)
 	}
-	if p.Mode != "" && p.Mode != "generate" && p.Mode != "edit" {
+	if p.Mode != "" && p.Mode != "generate" && p.Mode != "edit" && p.Mode != "edit_add" && !(p.Mode == "inpaint" && r.Capability == "mj.v8_2.inpaint") {
 		return failure("invalid_field", 422)
 	}
 	var srefs []string

@@ -51,6 +51,43 @@ func decodeBounded(data []byte) (image.Image, error) {
 	return img, err
 }
 
+// SelectionPNG rejects ambiguous masks and transparent pixels outside the selection.
+func SelectionPNG(source, mask []byte) (*image.NRGBA, error) {
+	cfg, format, err := image.DecodeConfig(bytes.NewReader(mask))
+	if err != nil || format != "png" || cfg.ColorModel != color.GrayModel {
+		return nil, fmt.Errorf("expected 8-bit grayscale PNG mask")
+	}
+	canvas, err := MaskCanvas(source, mask)
+	if err != nil {
+		return nil, err
+	}
+	m, err := decodeBounded(mask)
+	if err != nil {
+		return nil, err
+	}
+	gray, ok := m.(*image.Gray)
+	if !ok {
+		return nil, fmt.Errorf("invalid selection")
+	}
+	selected := 0
+	for i, v := range gray.Pix {
+		switch v {
+		case 255:
+			selected++
+		case 0:
+			if canvas.Pix[4*i+3] != 255 {
+				return nil, fmt.Errorf("transparent protected region")
+			}
+		default:
+			return nil, fmt.Errorf("nonbinary selection")
+		}
+	}
+	if selected == 0 || selected == len(gray.Pix) {
+		return nil, fmt.Errorf("empty or full selection")
+	}
+	return canvas, nil
+}
+
 func (c *Client) VaryMask(ctx context.Context, sourceBytes, maskBytes []byte, prompt string, mode mjapi.Mode) (mjapi.Job, error) {
 	canvas, err := MaskCanvas(sourceBytes, maskBytes)
 	if err != nil {
