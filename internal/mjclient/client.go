@@ -110,7 +110,20 @@ func New(ctx context.Context, cfg Config) (*Client, error) {
 	if err != nil {
 		return nil, fmt.Errorf("launch camoufox: %w", err)
 	}
-	page, err := br.NewPage(ctx)
+	var page *gomoufox.Page
+	if cfg.ProfileDir != "" {
+		var c *gomoufox.Context
+		c, err = br.NewContext(ctx)
+		if err == nil {
+			if pages := c.Pages(); len(pages) > 0 {
+				page = pages[0]
+			} else {
+				page, err = c.NewPage(ctx)
+			}
+		}
+	} else {
+		page, err = br.NewPage(ctx)
+	}
 	if err != nil {
 		br.Close()
 		return nil, fmt.Errorf("open page: %w", err)

@@ -1238,7 +1238,19 @@ async function openDesktopWindow(focusAccount = null, pauseQueue = true) {
         mutation(focusAccount.revision, { pause_queue: pauseQueue }),
       );
     } else if (!state.desktop.open) {
-      await api("desktop/open", "POST", mutation(state.desktop.revision || 1));
+      const autoAcct =
+        state.accounts.find((a) => a.account_id === state.desktop.focus_account_id && a.enabled && !a.archived) ||
+        state.accounts.find((a) => a.enabled && !a.archived);
+      try {
+        await api(
+          "desktop/open",
+          "POST",
+          mutation(state.desktop.revision || 1, autoAcct ? { account_id: autoAcct.account_id } : {}),
+        );
+      } catch (err) {
+        if (!autoAcct) throw err;
+        await api("desktop/open", "POST", mutation(state.desktop.revision || 1));
+      }
     }
     if (popup && !popup.closed) {
       popup.opener = null;

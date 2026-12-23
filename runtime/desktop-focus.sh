@@ -14,7 +14,15 @@ for w in "${all[@]}"; do
   elif [ "$inst" = "Navigator" ] && [[ "$cls" == mj-* ]]; then others+=("$w"); fi
 done
 [ "${#targets[@]}" -gt 0 ] || { echo slot_not_running; exit 3; }
-wid="${targets[0]}"
+wid="${targets[${#targets[@]}-1]}"
+for w in "${targets[@]}"; do
+  title=$(xprop -id "$w" _NET_WM_NAME 2>/dev/null | sed -n 's/^_NET_WM_NAME(UTF8_STRING) = "\(.*\)"$/\1/p' || true)
+  [ -n "$title" ] || title=$(xprop -id "$w" WM_NAME 2>/dev/null | sed -n 's/^WM_NAME(STRING) = "\(.*\)"$/\1/p' || true)
+  if [ -n "$title" ] && [ "$title" != "Camoufox" ] && [ "$title" != "Mozilla Firefox" ]; then
+    wid="$w"
+    break
+  fi
+done
 for w in "${others[@]}"; do xdotool windowminimize "$w" || true; done
 wmctrl -i -r "$wid" -b remove,maximized_vert,maximized_horz || true
 wmctrl -i -r "$wid" -b add,maximized_vert,maximized_horz
