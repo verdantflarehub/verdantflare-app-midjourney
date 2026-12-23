@@ -11,10 +11,11 @@ func TestDashboardRegistryHashesAndExactAssets(t *testing.T) {
 	index, declaration := dashboardDocuments()
 	var doc struct {
 		Dashboard struct {
-			Artifact string `json:"artifactDigest"`
+			Artifact       string `json:"artifactDigest"`
+			OwnsBreadcrumb bool   `json:"ownsBreadcrumb"`
 		} `json:"dashboard"`
 	}
-	if err := json.Unmarshal(declaration, &doc); err != nil || doc.Dashboard.Artifact != "sha256:"+dashboardDigest(index) {
+	if err := json.Unmarshal(declaration, &doc); err != nil || doc.Dashboard.Artifact != "sha256:"+dashboardDigest(index) || !doc.Dashboard.OwnsBreadcrumb {
 		t.Fatal("declaration/index mismatch", err)
 	}
 	var files struct {

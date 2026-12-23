@@ -162,9 +162,17 @@ const mutation = (revision, fields = {}) => ({
   operation_id: crypto.randomUUID(),
 });
 
+function isHiddenError(err) {
+  if (!err) return false;
+  const code = typeof err === "string" ? err : (err.code || err.message || "");
+  return code === "DASHBOARD_HIDDEN";
+}
+
 function notice(text) {
   const el = $("notice");
-  if (el) el.textContent = text || "";
+  if (!el) return;
+  if (text === "DASHBOARD_HIDDEN") return;
+  el.textContent = text || "";
 }
 
 function showSubmitFeedback(message, code = "", isError = true) {
@@ -369,18 +377,14 @@ function activeTask() {
 function updateBreadcrumb() {
   const crumb = $("headerBreadcrumb");
   if (!crumb) return;
-  if (state.page === "works") {
-    crumb.textContent = "Midjourney / 我的作品";
-  } else if (state.page === "studio") {
-    crumb.textContent = "Midjourney / 创建编辑";
-  } else if (state.page === "styles") {
-    crumb.textContent = "Midjourney / 风格库";
-  } else if (state.detailAccountId) {
+  if (state.page === "manage" && state.detailAccountId) {
     const acct = state.accounts.find((a) => a.account_id === state.detailAccountId);
     const label = acct ? acct.label : state.detailAccountId;
-    crumb.innerHTML = `<button type="button" class="crumb-link" data-back-manage="1">Midjourney / 渠道管理</button> / ${esc(label)}`;
+    crumb.hidden = false;
+    crumb.innerHTML = `/ <button type="button" class="crumb-link" data-back-manage="1">渠道管理</button> / ${esc(label)}`;
   } else {
-    crumb.textContent = "Midjourney / 渠道管理";
+    crumb.hidden = true;
+    crumb.textContent = "";
   }
 }
 
@@ -1893,7 +1897,9 @@ function goRoute(targetHash) {
   const subPath = "/" + next.slice(ROOT.length);
   const nav = window.$wujie?.props?.appSDK?.navigation;
   if (nav?.request) {
-    nav.request({ target: "app", path: subPath }).catch((err) => notice(err.message));
+    nav.request({ target: "app", path: subPath }).catch((err) => {
+      if (!isHiddenError(err)) notice(err.message);
+    });
   } else if (location.hash !== next) {
     location.hash = next;
     return;
@@ -1918,17 +1924,31 @@ async function refreshCallsOnly() {
   renderWorks();
 }
 
+let dashboardHidden = false;
+
+function stopPolling() {
+  if (pollTimer) {
+    clearInterval(pollTimer);
+    pollTimer = null;
+  }
+}
+
 function ensurePolling() {
+  if (dashboardHidden) {
+    stopPolling();
+    return;
+  }
   const hasActive = state.calls.some((x) => isRunningState(x.call.state));
   if (!hasActive) {
-    if (pollTimer) {
-      clearInterval(pollTimer);
-      pollTimer = null;
-    }
+    stopPolling();
     return;
   }
   if (!pollTimer) {
     pollTimer = setInterval(async () => {
+      if (dashboardHidden) {
+        stopPolling();
+        return;
+      }
       try {
         await refreshCallsOnly();
         ensurePolling();
@@ -1945,6 +1965,7 @@ async function render() {
   const serial = ++renderSerial;
   applyRouteToState(getRoute());
   syncPageContainers();
+  if (dashboardHidden) return;
   if (state.page === "styles") return library.open();
   try {
     const [accountsDoc, desktopDoc, proxiesDoc, callsDoc] = await Promise.all([
@@ -1995,7 +2016,7 @@ async function render() {
       syncHeight();
     }
   } catch (e) {
-    if (serial === renderSerial) {
+    if (serial === renderSerial && !isHiddenError(e)) {
       notice(e.message);
     }
   }
@@ -2922,6 +2943,20 @@ if (sdk?.navigation?.subscribe) {
       const target = ROOT + String(path || "/").replace(/^\//, "");
       if (currentRoute !== target) {
         currentRoute = target;
+        render();
+      }
+    }),
+  );
+}
+if (sdk?.lifecycle?.subscribe) {
+  subscriptions.push(
+    sdk.lifecycle.subscribe((phase) => {
+      if (phase === "hidden" || phase === "dispose") {
+        dashboardHidden = true;
+        stopPolling();
+      } else if (phase === "active") {
+        dashboardHidden = false;
+        if ($("notice")?.textContent === "DASHBOARD_HIDDEN") notice("");
         render();
       }
     }),

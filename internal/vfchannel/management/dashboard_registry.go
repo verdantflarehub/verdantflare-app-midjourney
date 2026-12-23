@@ -24,13 +24,14 @@ func dashboardDocuments() ([]byte, []byte) {
 	}
 	index, _ := json.Marshal(map[string]any{"schemaVersion": 1, "files": files})
 	declaration, _ := json.Marshal(map[string]any{
-		"schemaVersion": 1, "appId": "midjourney", "appVersion": "0.1.44",
+		"schemaVersion": 1, "appId": "midjourney", "appVersion": "0.1.45",
 		"dashboard": map[string]any{
 			"entryRef": "dashboard/index.html", "artifactDigest": "sha256:" + dashboardDigest(index),
 			"adapter": "wujie", "sdkMajor": 1, "minimumSdkVersion": "1.2.0",
 			"requiredCapabilities": []string{"app.request", "navigation.request"},
 			"optionalCapabilities": []string{"navigation.openApp"},
 			"appApiPolicyRef":      "midjourney-management-v1", "keepAlive": true,
+			"ownsBreadcrumb":       true,
 		},
 	})
 	return index, declaration
