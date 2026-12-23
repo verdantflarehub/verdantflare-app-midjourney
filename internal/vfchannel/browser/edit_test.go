@@ -17,9 +17,11 @@ import (
 
 // Capture the actual submit-jobs envelope without a browser or GPU time.
 type capturePage struct {
-	uploads        int
-	prompt         string
-	images, styles int
+	verb                     string
+	editor, selected, parent any
+	uploads                  int
+	prompt                   string
+	images, styles           int
 }
 
 func (*capturePage) Close() error { return nil }
@@ -35,12 +37,15 @@ func (p *capturePage) Fetch(_ context.Context, req mjclient.FetchReq) (mjclient.
 		return mjclient.FetchRes{}, fmt.Errorf("unexpected request %s", req.URL)
 	}
 	var body struct {
-		Prompt   string
-		Metadata struct{ ImagePrompts, ImageReferences int }
+		T                                            string
+		EditorPageRequest, ImageWasEdited, ParentJob any
+		Prompt                                       string
+		Metadata                                     struct{ ImagePrompts, ImageReferences int }
 	}
 	if err := json.Unmarshal(req.Body, &body); err != nil {
 		return mjclient.FetchRes{}, err
 	}
+	p.verb, p.editor, p.selected, p.parent = body.T, body.EditorPageRequest, body.ImageWasEdited, body.ParentJob
 	p.prompt, p.images, p.styles = body.Prompt, body.Metadata.ImagePrompts, body.Metadata.ImageReferences
 	return mjclient.FetchRes{StatusCode: 200, Body: []byte(`{"success":[{"job_id":"786ca9a7-380f-49bf-a3af-877d3ce97b1e"}]}`)}, nil
 }
@@ -70,6 +75,13 @@ func TestSubmitImageRoles(t *testing.T) {
 				}
 			}
 			_, status, err := w.Submit(context.Background(), r)
+			if tc.capability == "mj.v8_2.edit" {
+				if page.verb != "edit_diffusion" || page.editor != true || page.selected != nil || page.parent != nil {
+					t.Fatalf("wrong edit envelope %+v", page)
+				}
+			} else if page.verb != "imagine" || page.editor != nil {
+				t.Fatalf("generation route changed %+v", page)
+			}
 			if status != 200 || err != nil || page.prompt != tc.want || page.images != tc.images || page.styles != tc.styles || page.uploads != len(tc.roles) {
 				t.Fatalf("status=%d err=%v prompt=%q images=%d styles=%d uploads=%d", status, err, page.prompt, page.images, page.styles, page.uploads)
 			}
@@ -121,7 +133,7 @@ func TestSelectWithReference(t *testing.T) {
 				}
 				return
 			}
-			if code != 200 || page.images != 0 || page.uploads != 2 || page.prompt != "match face --edit https://example.org/1 https://example.org/2 --v 8.2" {
+			if page.verb != "edit_diffusion" || page.editor != true || page.selected != true || page.parent != nil || code != 200 || page.images != 0 || page.uploads != 2 || page.prompt != "match face --ar 2:1 --edit https://example.org/1 https://example.org/2 --v 8.2" {
 				t.Fatalf("%d %+v", code, page)
 			}
 			r.Inputs = r.Inputs[:2]
@@ -133,13 +145,17 @@ func TestSelectWithReference(t *testing.T) {
 }
 
 func TestEditAddKeepsOriginalSource(t *testing.T) {
+	var source bytes.Buffer
+	if err := png.Encode(&source, image.NewGray(image.Rect(0, 0, 1456, 816))); err != nil {
+		t.Fatal(err)
+	}
 	page := &capturePage{}
 	w := Worker{Client: mjclient.NewWithConn(page, mjclient.Config{})}
 	r := server.Request{Capability: "mj.v8_2.edit", Model: "midjourney-v8.2",
 		Parameters: map[string]any{"mode": "edit_add", "prompt": "match face", "speed": "fast"},
-		Inputs:     []server.Input{{Role: "source"}, {Role: "image_prompt", Ordinal: 1}}}
+		Inputs:     []server.Input{{Role: "source", Bytes: source.Bytes()}, {Role: "image_prompt", Ordinal: 1}}}
 	_, code, err := w.Submit(context.Background(), r)
-	if err != nil || code != 200 || page.images != 0 || page.prompt != "match face --edit https://example.org/1 https://example.org/2 --v 8.2" {
+	if page.verb != "edit_diffusion" || page.selected != nil || page.editor != true || err != nil || code != 200 || page.images != 0 || page.prompt != "match face --ar 16:9 --edit https://example.org/1 https://example.org/2 --v 8.2" {
 		t.Fatalf("unexpected %d %+v %v", code, page, err)
 	}
 }

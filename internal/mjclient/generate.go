@@ -22,6 +22,7 @@ var ErrWaitTimeout = errors.New("timed out waiting for job")
 type ImagineReq struct {
 	Prompt       string
 	ImagePrompts []string
+	Selection    bool // edit source contains transparent selected pixels
 	ImageCount   int
 	StyleCount   int
 	Params       mjapi.Params
@@ -59,7 +60,20 @@ func (c *Client) Imagine(ctx context.Context, req ImagineReq) (mjapi.Job, error)
 	if imgCount < len(req.ImagePrompts) {
 		imgCount = len(req.ImagePrompts)
 	}
-	return c.submitOne(ctx, req.Mode, req.Private, "imagine", map[string]any{"prompt": prompt, "_image_prompts_count": imgCount, "_style_count": req.StyleCount})
+	verb := "imagine"
+	fields := map[string]any{"prompt": prompt, "_image_prompts_count": imgCount, "_style_count": req.StyleCount}
+	if req.Params.Version == "8.2" && req.Params.EditURL != "" {
+		verb = "edit_diffusion"
+		fields["editorPageRequest"] = true
+		fields["parentJob"] = nil
+		fields["imageWasEdited"] = nil
+		if req.Selection {
+			fields["imageWasEdited"] = true
+		}
+	} else if req.Selection {
+		return mjapi.Job{}, fmt.Errorf("selection requires an 8.2 edit source")
+	}
+	return c.submitOne(ctx, req.Mode, req.Private, verb, fields)
 }
 
 // Vary requests a variation of a grid cell.

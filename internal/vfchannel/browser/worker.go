@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
 	"image/png"
 	"log"
 	"strings"
@@ -14,6 +15,24 @@ import (
 	"github.com/ehmo/mj/internal/mjclient"
 	"github.com/ehmo/mj/internal/vfchannel/server"
 )
+
+// MJ rounds generated pixel dimensions to blocks (e.g. 1456x816 is 16:9).
+func sourceAspect(width, height int) string {
+	for _, pair := range [][2]int{{1, 1}, {16, 9}, {9, 16}, {3, 2}, {2, 3}, {4, 3}, {3, 4}, {4, 5}, {5, 4}, {21, 9}, {9, 21}} {
+		delta := width*pair[1] - height*pair[0]
+		if delta < 0 {
+			delta = -delta
+		}
+		if delta*200 <= height*pair[0] {
+			return fmt.Sprintf("%d:%d", pair[0], pair[1])
+		}
+	}
+	a, b := width, height
+	for b != 0 {
+		a, b = b, a%b
+	}
+	return fmt.Sprintf("%d:%d", width/a, height/a)
+}
 
 type Worker struct{ Client *mjclient.Client }
 
@@ -93,6 +112,18 @@ func (w Worker) Submit(ctx context.Context, r server.Request) (string, int, erro
 		return "", 422, nil
 	}
 	selectEdit := r.Capability == "mj.v8_2.inpaint"
+	if version == "8.2" && params.AR == "" && (selectEdit || r.Capability == "mj.v8_2.edit") {
+		for _, in := range r.Inputs {
+			if in.Role != "source" {
+				continue
+			}
+			cfg, _, err := image.DecodeConfig(bytes.NewReader(in.Bytes))
+			if err != nil || cfg.Width <= 0 || cfg.Height <= 0 || int64(cfg.Width)*int64(cfg.Height) > 64*1024*1024 {
+				return "", 422, nil
+			}
+			params.AR = sourceAspect(cfg.Width, cfg.Height)
+		}
+	}
 	if selectEdit {
 		// Work on a copy. Persisted inputs retain their original hashes for recovery.
 		canvas, err := mjclient.SelectionPNG(r.Inputs[0].Bytes, r.Inputs[1].Bytes)
@@ -168,7 +199,7 @@ func (w Worker) Submit(ctx context.Context, r server.Request) (string, int, erro
 	if styleIndex > 0 {
 		params.Sref = []string{strings.Join(params.Sref, " ")}
 	}
-	job, err := w.Client.Imagine(ctx, mjclient.ImagineReq{Prompt: promptText, ImagePrompts: prependURLs, ImageCount: imageCount, StyleCount: styleIndex, Params: params, Mode: mjapi.Mode(p.Speed), Private: p.Stealth})
+	job, err := w.Client.Imagine(ctx, mjclient.ImagineReq{Selection: selectEdit, Prompt: promptText, ImagePrompts: prependURLs, ImageCount: imageCount, StyleCount: styleIndex, Params: params, Mode: mjapi.Mode(p.Speed), Private: p.Stealth})
 	if err != nil {
 		status, transportErr := classifySubmitError(r.Model, err)
 		return "", status, transportErr
