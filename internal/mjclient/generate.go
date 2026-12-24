@@ -166,8 +166,13 @@ func (c *Client) submitOne(ctx context.Context, mode mjapi.Mode, private bool, v
 	if mode == "" {
 		mode = mjapi.ModeFast
 	}
+	// Only the web submission envelope spells the Relax queue "relaxed".
+	wireMode := string(mode)
+	if mode == mjapi.ModeRelax {
+		wireMode = "relaxed"
+	}
 	env := map[string]any{
-		"f":         map[string]any{"mode": string(mode), "private": private},
+		"f":         map[string]any{"mode": wireMode, "private": private},
 		"channelId": "singleplayer_" + acct.UserID,
 		"projectId": nil,
 		// Midjourney web API (2026-12) rejects empty metadata with "Invalid job request".

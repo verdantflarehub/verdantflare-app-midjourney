@@ -6,7 +6,7 @@ package mjapi
 // JobID is a Midjourney job UUID.
 type JobID string
 
-// Mode is the GPU queue mode, serialized into the submit-jobs `f.mode` field.
+// Mode is the CLI and channel queue mode. The client maps it to the web wire format.
 type Mode string
 
 const (
