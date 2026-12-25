@@ -38,6 +38,31 @@ func (w *fakeWorker) Download(context.Context, string) ([][]byte, error) {
 	_ = png.Encode(&b, image.NewRGBA(image.Rect(0, 0, 2, 2)))
 	return [][]byte{b.Bytes(), b.Bytes(), b.Bytes(), b.Bytes()}, nil
 }
+func TestV9ImageWeight(t *testing.T) {
+	var b bytes.Buffer
+	if err := png.Encode(&b, image.NewRGBA(image.Rect(0, 0, 2, 2))); err != nil {
+		t.Fatal(err)
+	}
+	r := Request{Model: "midjourney-v9", Capability: "mj.v9.generate", Parameters: map[string]any{"prompt": "portrait", "speed": "relax"}, Inputs: []Input{{Role: "image_prompt", Bytes: b.Bytes()}}}
+	for _, iw := range []float64{0, 1.25, 3} {
+		r.Parameters["iw"] = iw
+		if err := validate(r); err != nil {
+			t.Fatalf("iw=%v: %v", iw, err)
+		}
+	}
+	for _, iw := range []any{-1, 3.01, true, "3"} {
+		r.Parameters["iw"] = iw
+		if validate(r) == nil {
+			t.Fatalf("accepted iw=%v", iw)
+		}
+	}
+	r.Parameters["iw"] = 3
+	r.Inputs = nil
+	if validate(r) == nil {
+		t.Fatal("accepted iw without image prompt")
+	}
+}
+
 func (w *fakeWorker) VerifyJob(context.Context, string) error { return nil }
 func TestWorkerDurableResultAndRecovery(t *testing.T) {
 	s := fixture(t)

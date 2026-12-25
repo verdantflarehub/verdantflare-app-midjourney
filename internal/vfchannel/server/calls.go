@@ -368,26 +368,43 @@ func (r Request) ValidateEditSource() error {
 	return nil
 }
 
+// ValidateImageWeight also runs before a restored call uploads any inputs.
+func (r Request) ValidateImageWeight(iw *float64, mode string) error {
+	if iw == nil {
+		return nil
+	}
+	if r.Model != "midjourney-v9" || r.Capability != "mj.v9.generate" || (mode != "" && mode != "generate") {
+		return failure("unsupported_parameter", 422)
+	}
+	for _, input := range r.Inputs {
+		if input.Role == "image_prompt" {
+			return nil
+		}
+	}
+	return failure("iw_requires_image_prompt", 422)
+}
+
 func validate(r Request) error {
 	if err := r.ValidateEditSource(); err != nil {
 		return err
 	}
 	var p struct {
-		AR           string `json:"ar"`
-		HD           bool   `json:"hd"`
-		Raw          bool   `json:"raw"`
-		Thinking     bool   `json:"thinking"`
-		Seed         *int64 `json:"seed"`
-		Stylize      *int   `json:"stylize"`
-		Weird        *int   `json:"weird"`
-		Chaos        *int   `json:"chaos"`
-		Sref         string `json:"sref"`
-		StyleWeights []int  `json:"style_weights"`
-		Sw           *int   `json:"sw"`
-		No           string `json:"no"`
-		Personalize  string `json:"personalize"`
-		Mode         string `json:"mode"`
-		Stealth      bool   `json:"stealth"`
+		AR           string   `json:"ar"`
+		HD           bool     `json:"hd"`
+		Raw          bool     `json:"raw"`
+		Thinking     bool     `json:"thinking"`
+		Seed         *int64   `json:"seed"`
+		IW           *float64 `json:"iw"`
+		Stylize      *int     `json:"stylize"`
+		Weird        *int     `json:"weird"`
+		Chaos        *int     `json:"chaos"`
+		Sref         string   `json:"sref"`
+		StyleWeights []int    `json:"style_weights"`
+		Sw           *int     `json:"sw"`
+		No           string   `json:"no"`
+		Personalize  string   `json:"personalize"`
+		Mode         string   `json:"mode"`
+		Stealth      bool     `json:"stealth"`
 	}
 	b, err := json.Marshal(r.Parameters)
 	if err != nil || json.Unmarshal(b, &p) != nil {
@@ -403,6 +420,9 @@ func validate(r Request) error {
 		version = "niji 8"
 	default:
 		return failure("invalid_field", 422)
+	}
+	if err := r.ValidateImageWeight(p.IW, p.Mode); err != nil {
+		return err
 	}
 	if p.Thinking && version != "9" {
 		return failure("unsupported_parameter", 422)
@@ -444,7 +464,7 @@ func validate(r Request) error {
 			return failure("invalid_field", 422)
 		}
 	}
-	if _, err = (mjapi.Params{Version: version, AR: p.AR, HD: p.HD, StyleRaw: p.Raw, Thinking: p.Thinking, Seed: p.Seed, Stylize: p.Stylize, Weird: p.Weird, Chaos: p.Chaos, Sref: srefs, Sw: p.Sw, No: negs, Profile: profile}).Validate(); err != nil {
+	if _, err = (mjapi.Params{Version: version, AR: p.AR, HD: p.HD, StyleRaw: p.Raw, Thinking: p.Thinking, Seed: p.Seed, IW: p.IW, Stylize: p.Stylize, Weird: p.Weird, Chaos: p.Chaos, Sref: srefs, Sw: p.Sw, No: negs, Profile: profile}).Validate(); err != nil {
 		return failure("invalid_field", 422)
 	}
 	if _, ok := r.Parameters["upscale"]; ok {
@@ -452,7 +472,7 @@ func validate(r Request) error {
 	}
 	for k := range r.Parameters {
 		switch k {
-		case "prompt", "speed", "ar", "hd", "raw", "thinking", "seed", "stylize", "weird", "chaos", "sref", "style_weights", "sw", "no", "personalize", "mode", "stealth":
+		case "prompt", "speed", "ar", "hd", "raw", "thinking", "seed", "iw", "stylize", "weird", "chaos", "sref", "style_weights", "sw", "no", "personalize", "mode", "stealth":
 		default:
 			return failure("unsupported_parameter", 422)
 		}

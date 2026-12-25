@@ -764,7 +764,11 @@ func (a *API) workbenchRoutes(mux *http.ServeMux) {
 			server.WriteError(w, &server.Error{Code: "INVALID_FIELD", Status: 422}, true)
 			return
 		}
-		if req.Params.IW != nil || req.Params.Thinking && modelID != "midjourney-v9" {
+		if iw := req.Params.IW; iw != nil && (mode != "generate" || modelID != "midjourney-v9" || totalInputRefs == 0 || *iw < 0 || *iw > 3) {
+			server.WriteError(w, &server.Error{Code: "INVALID_IW", Status: 422}, true)
+			return
+		}
+		if req.Params.Thinking && modelID != "midjourney-v9" {
 			server.WriteError(w, &server.Error{Code: "UNSUPPORTED_PARAMETER", Status: 422}, true)
 			return
 		}
@@ -894,6 +898,9 @@ func (a *API) workbenchRoutes(mux *http.ServeMux) {
 		}
 		if req.Params.Thinking {
 			params["thinking"] = true
+		}
+		if req.Params.IW != nil {
+			params["iw"] = *req.Params.IW
 		}
 		if req.Params.Stylize != nil {
 			params["stylize"] = *req.Params.Stylize

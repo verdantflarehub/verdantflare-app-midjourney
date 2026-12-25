@@ -5,12 +5,39 @@ import (
 	"encoding/json"
 	"github.com/ehmo/mj/internal/vfchannel/server"
 	"github.com/ehmo/mj/internal/vfchannel/store"
+	"os"
 	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 )
+
+func TestImageWeightSchema(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "channel.yaml")
+	data := `schema_version: 1
+channel_id: midjourney
+capabilities:
+  - capability_id: mj.v9.generate
+    type: image
+    model_id: midjourney-v9
+    operation: image.generate
+    execution_state: enabled
+    parameter_schema: {type: object, properties: {prompt: {type: string}}}
+`
+	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	c, err := Load(path, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	props := c.Capabilities[0].Parameters["properties"].(map[string]any)
+	iw := props["iw"].(map[string]any)
+	if props["prompt"] == nil || iw["minimum"] != 0 || iw["maximum"] != 3 || iw["default"] != 1 {
+		t.Fatal(props)
+	}
+}
 
 func TestCanonicalRFCVectors(t *testing.T) {
 	got, err := Canonical([]byte(`{"z":1e-7,"a":1.0,"html":"<>&","zero":-0,"small":0.000001}`))

@@ -591,7 +591,7 @@ func summarizeImageMCPParams(reqParams map[string]any, mode, speed, source strin
 		"thinking":         thinkingFlag,
 	}
 	if reqParams != nil {
-		for _, numKey := range []string{"stylize", "weird", "chaos", "sw", "seed"} {
+		for _, numKey := range []string{"stylize", "weird", "chaos", "sw", "seed", "iw"} {
 			if v, ok := reqParams[numKey]; ok && v != nil {
 				out[numKey] = v
 			}
@@ -1467,6 +1467,9 @@ func (a *API) handleImageMCPSubmit(w http.ResponseWriter, r *http.Request, opID,
 	}
 	if params.Stealth {
 		payload["stealth"] = true
+	}
+	if params.IW != nil {
+		payload["iw"] = *params.IW
 	}
 	if params.Stylize != nil {
 		payload["stylize"] = *params.Stylize

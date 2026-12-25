@@ -13,6 +13,10 @@ func TestParamsString(t *testing.T) {
 		want string
 	}{
 		{"empty", Params{}, ""},
+		{"default iw", Params{Version: "9"}, "--v 9"},
+		{"zero iw", Params{Version: "9", IW: fptr(0)}, "--v 9 --iw 0"},
+		{"fractional iw", Params{Version: "9", IW: fptr(1.25)}, "--v 9 --iw 1.25"},
+		{"max iw", Params{Version: "9", IW: fptr(3)}, "--v 9 --iw 3"},
 		{"ar+version", Params{AR: "3:2", Version: "7"}, "--ar 3:2 --v 7"},
 		{"v8.1", Params{Version: "8.1"}, "--v 8.1"},
 		{"niji", Params{Version: "niji 6"}, "--niji 6"},

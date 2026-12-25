@@ -27,6 +27,7 @@ type Params struct {
 	EditURL  string   `json:"-"` // Uploaded edit source, never a free-form prompt flag.
 	AR       string   // "W:H"
 	Version  string   // "7", "8", "8.1", "8.2", "9", "niji 6", "niji 7", "niji 8"
+	IW       *float64 // V9 image prompt weight, 0..3
 	Stylize  *int     // 0..1000
 	Chaos    *int     // 0..100
 	Weird    *int     // 0..3000
@@ -74,6 +75,9 @@ func (p Params) Validate() ([]ParamWarning, error) {
 	}
 	if m := nijiRE.FindStringSubmatch(p.Version); m != nil && m[1] == "8" && (len(p.Cref) > 0 || p.Cw != nil) {
 		return nil, fmt.Errorf("niji 8 does not support cref or cw")
+	}
+	if p.IW != nil && (p.Version != "9" || !(*p.IW >= 0 && *p.IW <= 3)) {
+		return nil, fmt.Errorf("iw requires V9 and a number in [0, 3]")
 	}
 	if err := rangeInt("stylize", p.Stylize, 0, 1000); err != nil {
 		return nil, err
@@ -146,6 +150,9 @@ func (p Params) String() string {
 		} else {
 			add("--v", p.Version)
 		}
+	}
+	if p.IW != nil {
+		add("--iw", strconv.FormatFloat(*p.IW, 'f', -1, 64))
 	}
 	if p.Stylize != nil {
 		add("--s", strconv.Itoa(*p.Stylize))
@@ -252,6 +259,8 @@ func (p Params) structuredHas(flag string) bool {
 		return p.Stop != nil
 	case "--sref":
 		return len(p.Sref) > 0
+	case "--iw":
+		return p.IW != nil
 	case "--sw":
 		return p.Sw != nil
 	case "--sv":

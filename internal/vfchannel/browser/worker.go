@@ -44,23 +44,24 @@ func (w Worker) Submit(ctx context.Context, r server.Request) (string, int, erro
 		return "", 422, nil
 	}
 	var p struct {
-		Prompt       string `json:"prompt"`
-		Speed        string `json:"speed"`
-		AR           string `json:"ar"`
-		HD           bool   `json:"hd"`
-		Raw          bool   `json:"raw"`
-		Thinking     bool   `json:"thinking"`
-		Seed         *int64 `json:"seed"`
-		Stylize      *int   `json:"stylize"`
-		Weird        *int   `json:"weird"`
-		Chaos        *int   `json:"chaos"`
-		Sref         string `json:"sref"`
-		StyleWeights []int  `json:"style_weights"`
-		Sw           *int   `json:"sw"`
-		No           string `json:"no"`
-		Personalize  string `json:"personalize"`
-		Mode         string `json:"mode"`
-		Stealth      bool   `json:"stealth"`
+		Prompt       string   `json:"prompt"`
+		Speed        string   `json:"speed"`
+		AR           string   `json:"ar"`
+		HD           bool     `json:"hd"`
+		Raw          bool     `json:"raw"`
+		Thinking     bool     `json:"thinking"`
+		Seed         *int64   `json:"seed"`
+		IW           *float64 `json:"iw"`
+		Stylize      *int     `json:"stylize"`
+		Weird        *int     `json:"weird"`
+		Chaos        *int     `json:"chaos"`
+		Sref         string   `json:"sref"`
+		StyleWeights []int    `json:"style_weights"`
+		Sw           *int     `json:"sw"`
+		No           string   `json:"no"`
+		Personalize  string   `json:"personalize"`
+		Mode         string   `json:"mode"`
+		Stealth      bool     `json:"stealth"`
 	}
 	b, err := json.Marshal(r.Parameters)
 	if err != nil {
@@ -96,6 +97,7 @@ func (w Worker) Submit(ctx context.Context, r server.Request) (string, int, erro
 		StyleRaw: p.Raw,
 		Thinking: p.Thinking,
 		Seed:     p.Seed,
+		IW:       p.IW,
 		Stylize:  p.Stylize,
 		Weird:    p.Weird,
 		Chaos:    p.Chaos,
@@ -106,6 +108,9 @@ func (w Worker) Submit(ctx context.Context, r server.Request) (string, int, erro
 	}
 	if _, err = params.Validate(); err != nil {
 		log.Printf("mj submit rejected locally: model=%s err=%v", r.Model, err)
+		return "", 422, nil
+	}
+	if err := r.ValidateImageWeight(p.IW, p.Mode); err != nil {
 		return "", 422, nil
 	}
 	if err := r.ValidateEditSource(); err != nil {

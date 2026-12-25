@@ -78,6 +78,14 @@ func Load(path, validation string) (*Catalog, error) {
 			return nil, fmt.Errorf("invalid capability")
 		}
 		seen[cap.ID] = true
+		if cap.ID == "mj.v9.generate" && executable(cap) {
+			props, _ := cap.Parameters["properties"].(map[string]any)
+			if props == nil {
+				props = map[string]any{}
+				cap.Parameters["properties"] = props
+			}
+			props["iw"] = map[string]any{"type": "number", "minimum": 0, "maximum": 3, "default": 1, "description": "Requires an image_prompt input"}
+		}
 		if cap.State != "enabled" && cap.State != "adapter_connected_unverified" && cap.State != "catalog_only" {
 			return nil, fmt.Errorf("invalid execution state")
 		}

@@ -556,6 +556,15 @@ func TestImageMCPSSOTSearchMediaCleanupInputsAndSubmit(t *testing.T) {
 		t.Fatalf("weighted generation failed %d %+v", weighted.Code, styled)
 	}
 
+	portrait := doReq("POST", "/v1/calls/submit", `{"operation_id":"op_ssot_iw","project_id":"proj-alpha-01","model_id":"midjourney-v9","mode":"generate","prompt":"portrait","params":{"iw":3},"inputs":[{"artifact_id":"art-cand-2"}]}`)
+	mu.Lock()
+	gotPortrait := lastSubmitBody
+	mu.Unlock()
+	refs, _ = gotPortrait["reference_artifact_ids"].([]any)
+	if portrait.Code != 200 || gotPortrait["iw"] != float64(3) || len(refs) != 1 || refs[0] != "art-cand-2" {
+		t.Fatalf("image weight missing: %d %+v", portrait.Code, gotPortrait)
+	}
+
 	// Upstream >=400 errors MUST carry top-level UPPER_SNAKE_CASE "code".
 	wRej := doReq("POST", "/v1/calls/submit", `{"operation_id":"op_ssot_rej","project_id":"proj-alpha-01","model_id":"midjourney-v9","mode":"generate","prompt":"TRIGGER_UPSTREAM_REJECT"}`)
 	expectTopLevelErrorCode(t, wRej.Code, wRej.Body.Bytes(), 422, "PROJECT_ACCESS_DENIED")
