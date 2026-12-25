@@ -11,6 +11,7 @@ import (
 )
 
 const (
+	ReasonLocalValidationRejected  = "local_validation_rejected"
 	ReasonSubmitRejected           = "submit_rejected"
 	ReasonPromptModerationRejected = "prompt_moderation_rejected"
 	ReasonProviderSubmitRejected   = "provider_submit_rejected"
@@ -113,7 +114,7 @@ func (s *Service) SubmissionResult(ctx context.Context, id, job string, status i
 			state = "running"
 			reason = ""
 			accepted = true
-		} else if (transportErr == nil || explicitReject) && status >= 400 && status < 500 {
+		} else if (transportErr == nil || explicitReject) && status >= 400 && status < 500 && status != 408 {
 			state = "failed"
 			reason = ReasonSubmitRejected
 			if explicitReject && rej != nil && rej.Reason != "" {

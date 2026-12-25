@@ -18,6 +18,12 @@ var ErrJobFailed = errors.New("job failed or was moderated")
 // ErrWaitTimeout is returned by Wait when the deadline elapses before terminal.
 var ErrWaitTimeout = errors.New("timed out waiting for job")
 
+// SubmitValidationError marks a deterministic check before any job submission.
+// Account lookups and network failures must keep their original error types.
+type SubmitValidationError struct{ error }
+
+func (e *SubmitValidationError) Unwrap() error { return e.error }
+
 // ImagineReq is an imagine request.
 type ImagineReq struct {
 	Prompt       string
@@ -43,7 +49,7 @@ type VideoReq struct {
 // Imagine submits a text→image generation (one job = one 4-image batch).
 func (c *Client) Imagine(ctx context.Context, req ImagineReq) (mjapi.Job, error) {
 	if _, err := req.Params.Validate(); err != nil {
-		return mjapi.Job{}, err
+		return mjapi.Job{}, &SubmitValidationError{err}
 	}
 	if err := c.preflight(ctx, req.Mode, req.Private); err != nil {
 		return mjapi.Job{}, err
@@ -54,7 +60,7 @@ func (c *Client) Imagine(ctx context.Context, req ImagineReq) (mjapi.Job, error)
 	}
 	prompt := req.Params.BuildPrompt(basePrompt)
 	if prompt == "" {
-		return mjapi.Job{}, fmt.Errorf("imagine: empty prompt")
+		return mjapi.Job{}, &SubmitValidationError{fmt.Errorf("imagine: empty prompt")}
 	}
 	imgCount := req.ImageCount
 	if imgCount < len(req.ImagePrompts) {
@@ -71,7 +77,7 @@ func (c *Client) Imagine(ctx context.Context, req ImagineReq) (mjapi.Job, error)
 			fields["imageWasEdited"] = true
 		}
 	} else if req.Selection {
-		return mjapi.Job{}, fmt.Errorf("selection requires an 8.2 edit source")
+		return mjapi.Job{}, &SubmitValidationError{fmt.Errorf("selection requires an 8.2 edit source")}
 	}
 	return c.submitOne(ctx, req.Mode, req.Private, verb, fields)
 }
@@ -132,7 +138,7 @@ func (c *Client) Video(ctx context.Context, req VideoReq) (mjapi.Job, error) {
 // preflight enforces plan eligibility for relax/stealth before submitting.
 func (c *Client) preflight(ctx context.Context, mode mjapi.Mode, private bool) error {
 	if mode != "" && !mode.Valid() {
-		return fmt.Errorf("invalid mode %q", mode)
+		return &SubmitValidationError{fmt.Errorf("invalid mode %q", mode)}
 	}
 	if mode != mjapi.ModeRelax && !private {
 		return nil // no plan-gated feature requested
@@ -142,10 +148,10 @@ func (c *Client) preflight(ctx context.Context, mode mjapi.Mode, private bool) e
 		return err
 	}
 	if mode == mjapi.ModeRelax && !acct.CanRelax {
-		return fmt.Errorf("relax mode requires a plan with relax (current: %s)", planName(acct.PlanType))
+		return &SubmitValidationError{fmt.Errorf("relax mode requires a plan with relax (current: %s)", planName(acct.PlanType))}
 	}
 	if private && !acct.CanPrivate {
-		return fmt.Errorf("stealth requires Pro/Mega (current: %s)", planName(acct.PlanType))
+		return &SubmitValidationError{fmt.Errorf("stealth requires Pro/Mega (current: %s)", planName(acct.PlanType))}
 	}
 	return nil
 }
