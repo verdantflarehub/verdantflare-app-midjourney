@@ -7,6 +7,7 @@ import (
 	"errors"
 	"github.com/ehmo/mj/internal/vfchannel/media"
 	"github.com/ehmo/mj/internal/vfchannel/store"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -114,15 +115,31 @@ func (a Auth) Admin(next http.Handler) http.Handler {
 }
 func (s *Service) Execution(a Auth) http.Handler {
 	mux := http.NewServeMux()
+	mux.HandleFunc("POST /v1/budget", s.budget)
 	mux.HandleFunc("POST /v1/calls", func(w http.ResponseWriter, r *http.Request) {
-		var req Request
+		var body struct {
+			Request
+			Limit   json.RawMessage `json:"budget_limit"`
+			Unit    json.RawMessage `json:"budget_unit"`
+			Ceiling json.RawMessage `json:"price_ceiling"`
+		}
 		d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 90<<20))
 		d.DisallowUnknownFields()
-		if d.Decode(&req) != nil {
+		if d.Decode(&body) != nil || d.Decode(new(any)) != io.EOF {
 			WriteError(w, failure("invalid_field", 422), false)
 			return
 		}
-		c, e := s.Submit(r.Context(), req)
+		for _, old := range []struct {
+			field string
+			value json.RawMessage
+		}{{"budget_limit", body.Limit}, {"budget_unit", body.Unit}, {"price_ceiling", body.Ceiling}} {
+			field := old.field
+			if _, nested := body.Parameters[field]; old.value != nil || nested {
+				JSON(w, 422, map[string]any{"schema_version": 1, "error": map[string]string{"code": "unsupported_parameter", "field": field}})
+				return
+			}
+		}
+		c, e := s.Submit(r.Context(), body.Request)
 		if e != nil {
 			WriteError(w, e, false)
 			return

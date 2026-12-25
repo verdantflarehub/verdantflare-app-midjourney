@@ -158,6 +158,20 @@ SELECT 'default','默认账号',?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM accounts
 	return s, nil
 }
 
+// View uses a deferred snapshot without taking the writer reservation.
+func (s *Store) View(ctx context.Context, fn func(*Tx) error) error {
+	c, err := s.DB.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	if _, err = c.ExecContext(ctx, "BEGIN"); err != nil {
+		return err
+	}
+	defer c.ExecContext(context.Background(), "ROLLBACK")
+	return fn(&Tx{c, ctx})
+}
+
 func (s *Store) Write(ctx context.Context, fn func(*Tx) error) error {
 	c, err := s.DB.Conn(ctx)
 	if err != nil {
