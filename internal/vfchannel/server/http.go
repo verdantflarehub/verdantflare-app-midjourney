@@ -7,7 +7,6 @@ import (
 	"errors"
 	"github.com/ehmo/mj/internal/vfchannel/media"
 	"github.com/ehmo/mj/internal/vfchannel/store"
-	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -115,45 +114,15 @@ func (a Auth) Admin(next http.Handler) http.Handler {
 }
 func (s *Service) Execution(a Auth) http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("POST /v1/budget", s.budget)
 	mux.HandleFunc("POST /v1/calls", func(w http.ResponseWriter, r *http.Request) {
-		var body struct {
-			Request
-			Limit        json.RawMessage `json:"budget_limit"`
-			Unit         json.RawMessage `json:"budget_unit"`
-			Ceiling      json.RawMessage `json:"price_ceiling"`
-			PerCall      json.RawMessage `json:"budget_per_call"`
-			Total        json.RawMessage `json:"total_budget"`
-			Points       json.RawMessage `json:"points"`
-			LegacyPoints json.RawMessage `json:"platform_points"`
-		}
+		var req Request
 		d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 90<<20))
 		d.DisallowUnknownFields()
-		if d.Decode(&body) != nil || d.Decode(new(any)) != io.EOF {
+		if d.Decode(&req) != nil {
 			WriteError(w, failure("invalid_field", 422), false)
 			return
 		}
-		for _, old := range []struct {
-			field string
-			value json.RawMessage
-		}{
-			{"budget_limit", body.Limit}, {"budget_unit", body.Unit}, {"price_ceiling", body.Ceiling},
-			{"budget_per_call", body.PerCall}, {"total_budget", body.Total},
-			{"points", body.Points}, {"platform_points", body.LegacyPoints},
-		} {
-			field := old.field
-			if _, nested := body.Parameters[field]; old.value != nil || nested {
-				JSON(w, 422, map[string]any{
-					"schema_version": 1, "accepted": false,
-					"error": map[string]string{
-						"code": "unsupported_parameter", "field": field,
-						"message": "Update the client before submitting.",
-					},
-				})
-				return
-			}
-		}
-		c, e := s.Submit(r.Context(), body.Request)
+		c, e := s.Submit(r.Context(), req)
 		if e != nil {
 			WriteError(w, e, false)
 			return

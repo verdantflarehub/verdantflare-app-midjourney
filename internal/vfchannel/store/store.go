@@ -158,20 +158,6 @@ SELECT 'default','默认账号',?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM accounts
 	return s, nil
 }
 
-// View uses a deferred snapshot without taking the writer reservation.
-func (s *Store) View(ctx context.Context, fn func(*Tx) error) error {
-	c, err := s.DB.Conn(ctx)
-	if err != nil {
-		return err
-	}
-	defer c.Close()
-	if _, err = c.ExecContext(ctx, "BEGIN"); err != nil {
-		return err
-	}
-	defer c.ExecContext(context.Background(), "ROLLBACK")
-	return fn(&Tx{c, ctx})
-}
-
 func (s *Store) Write(ctx context.Context, fn func(*Tx) error) error {
 	c, err := s.DB.Conn(ctx)
 	if err != nil {
@@ -249,13 +235,6 @@ func Audit(t *Tx, account, actor, action string, detail any) error {
 
 func (s *Store) Recover(ctx context.Context) error {
 	return s.Write(ctx, func(t *Tx) error {
-		// A queued request approved with a ceiling cannot be sent without it.
-		// Keep the original payload, hash and accounting columns for lookup.
-		if _, err := t.Exec(`UPDATE calls SET state='failed',accepted=0,reason_code='unsupported_parameter',
-			finished_at=?,revision=revision+1 WHERE state='queued' AND budget_limit<>''
-			AND submitted_at IS NULL AND accepted IS NULL AND provider_job_id=''`, Stamp()); err != nil {
-			return err
-		}
 		_, err := t.Exec("UPDATE calls SET state='acceptance_unknown',accepted=NULL,reason_code='restart_during_submit',revision=revision+1 WHERE state='submitting'")
 		return err
 	})

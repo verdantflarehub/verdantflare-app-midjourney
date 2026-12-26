@@ -11,6 +11,7 @@ import (
 	"github.com/cyberphone/json-canonicalization/go/src/webpki.org/jsoncanonicalizer"
 	"github.com/ehmo/mj/internal/mjapi"
 	"github.com/ehmo/mj/internal/vfchannel/media"
+	"github.com/ehmo/mj/internal/vfchannel/scheduler"
 	"github.com/ehmo/mj/internal/vfchannel/store"
 	"maps"
 	"sort"
@@ -39,6 +40,8 @@ type Request struct {
 	Model        string         `json:"model_id"`
 	Parameters   map[string]any `json:"parameters"`
 	Inputs       []Input        `json:"inputs"`
+	BudgetLimit  string         `json:"budget_limit"`
+	BudgetUnit   string         `json:"budget_unit"`
 	Validation   bool           `json:"validation_run"`
 	Digest       string         `json:"first_validation_digest"`
 	ResubmitOf   string         `json:"resubmit_of"`
@@ -51,25 +54,22 @@ type Call struct {
 	Accepted *bool          `json:"accepted"`
 	State    string         `json:"state"`
 	Reason   string         `json:"reason_code"`
-	Field    string         `json:"field,omitempty"`
-	Message  string         `json:"message,omitempty"`
 	Job      string         `json:"provider_job_id,omitempty"`
 	Revision int64          `json:"revision"`
 	Outputs  []media.Output `json:"outputs"`
 }
 type Gate func(*store.Tx, Request) error
 type Service struct {
-	mediaMu        sync.RWMutex
-	accountLocks   sync.Map
-	Store          *store.Store
-	Draining       atomic.Bool
-	Ready          func(string) bool
-	Admission      Gate
-	Estimate       func(Request) (string, string)
-	QuoteSupported func(string, string) bool
-	Root           string
-	Catalog        func() any
-	CanRefetch     func(context.Context, string, string) bool
+	mediaMu      sync.RWMutex
+	accountLocks sync.Map
+	Store        *store.Store
+	Draining     atomic.Bool
+	Ready        func(string) bool
+	Admission    Gate
+	Estimate     func(Request) (string, string)
+	Root         string
+	Catalog      func() any
+	CanRefetch   func(context.Context, string, string) bool
 }
 type Error struct {
 	Code, Reason, Account string
@@ -78,7 +78,7 @@ type Error struct {
 
 func (e *Error) Error() string               { return e.Code }
 func failure(code string, status int) *Error { return &Error{Code: code, Status: status} }
-func requestHash(r Request, legacyLimit *string) (string, error) {
+func requestHash(r Request) (string, error) {
 	type digestInput struct {
 		Role    string `json:"role"`
 		Ordinal int    `json:"ordinal"`
@@ -97,14 +97,7 @@ func requestHash(r Request, legacyLimit *string) (string, error) {
 		}
 		return inputs[i].Ordinal < inputs[j].Ordinal
 	})
-	value := map[string]any{"organization_id": r.Organization, "project_id": r.Project, "user_id": r.User, "domain_task_id": r.Task, "requested_account": r.Account, "capability_id": r.Capability, "model_id": r.Model, "parameters": r.Parameters, "inputs": inputs, "resubmit_of": r.ResubmitOf, "default_speed": r.defaultSpeed}
-	// Only reconstruct the old shape when reading a pre-migration row.
-	if legacyLimit != nil {
-		value["budget_limit"], value["budget_unit"] = *legacyLimit, ""
-		if *legacyLimit != "" {
-			value["budget_unit"] = "gpu_minutes"
-		}
-	}
+	value := map[string]any{"organization_id": r.Organization, "project_id": r.Project, "user_id": r.User, "domain_task_id": r.Task, "requested_account": r.Account, "capability_id": r.Capability, "model_id": r.Model, "parameters": r.Parameters, "inputs": inputs, "budget_limit": r.BudgetLimit, "budget_unit": r.BudgetUnit, "resubmit_of": r.ResubmitOf, "default_speed": r.defaultSpeed}
 	b, e := json.Marshal(value)
 	if e != nil {
 		return "", e
@@ -119,17 +112,12 @@ func requestHash(r Request, legacyLimit *string) (string, error) {
 func ReadCall(t *store.Tx, where string, args ...any) (Call, error) {
 	c := Call{Schema: 1, Outputs: []media.Output{}}
 	var accepted sql.NullBool
-	var legacyLimit bool
-	e := t.Row("SELECT call_id,account_id,account_pinned,accepted,state,reason_code,provider_job_id,revision,budget_limit<>'' FROM calls WHERE "+where, args...).Scan(&c.ID, &c.Account, &c.Pinned, &accepted, &c.State, &c.Reason, &c.Job, &c.Revision, &legacyLimit)
+	e := t.Row("SELECT call_id,account_id,account_pinned,accepted,state,reason_code,provider_job_id,revision FROM calls WHERE "+where, args...).Scan(&c.ID, &c.Account, &c.Pinned, &accepted, &c.State, &c.Reason, &c.Job, &c.Revision)
 	if e != nil {
 		return c, e
 	}
 	if accepted.Valid {
 		c.Accepted = &accepted.Bool
-	}
-	if legacyLimit && c.Reason == "unsupported_parameter" && c.State == "failed" && accepted.Valid && !accepted.Bool {
-		c.Field = "budget_limit"
-		c.Message = "Update the client before submitting."
 	}
 	rows, e := t.Query("SELECT idx,kind,mime,width,height,sha256,path FROM call_outputs WHERE call_id=? ORDER BY idx", c.ID)
 	if e != nil {
@@ -176,20 +164,17 @@ func (s *Service) Submit(ctx context.Context, r Request) (Call, error) {
 		r.defaultSpeed = true
 		r.Parameters["speed"] = "fast"
 	}
-	hash, e := requestHash(r, nil)
+	hash, e := requestHash(r)
 	if e != nil {
 		return Call{}, failure("invalid_field", 422)
 	}
 	var out Call
 	e = s.Store.Write(ctx, func(t *store.Tx) error {
-		var old, priorLimit string
-		e := t.Row("SELECT request_hash,budget_limit FROM calls WHERE organization_id=? AND idempotency_key=?", r.Organization, r.Key).Scan(&old, &priorLimit)
+		var old string
+		e := t.Row("SELECT request_hash FROM calls WHERE organization_id=? AND idempotency_key=?", r.Organization, r.Key).Scan(&old)
 		if e == nil {
 			if old != hash {
-				previous, err := requestHash(r, &priorLimit)
-				if err != nil || previous != old {
-					return failure("idempotency_conflict", 409)
-				}
+				return failure("idempotency_conflict", 409)
 			}
 			out, e = ReadCall(t, "organization_id=? AND idempotency_key=?", r.Organization, r.Key)
 			return e
@@ -233,7 +218,25 @@ func (s *Service) Submit(ctx context.Context, r Request) (Call, error) {
 				return e
 			}
 		}
-		estimate := s.estimateMinutes(r)
+		estimate, upper := "", ""
+		if r.Parameters["speed"] == "relax" {
+			estimate = "0"
+		} else if s.Estimate != nil {
+			estimate, upper = s.Estimate(r)
+		}
+		if estimate == "" {
+			if upper != "" {
+				estimate = upper
+			} else if r.Parameters["speed"] == "turbo" {
+				estimate = "3.0"
+			} else {
+				estimate = "1.5"
+			}
+		}
+		estimate, e = scheduler.Budget(r.BudgetLimit, r.BudgetUnit, estimate, upper)
+		if e != nil {
+			return failure(e.Error(), 422)
+		}
 		if r.ResubmitOf != "" {
 			var state, reason string
 			if e = t.Row("SELECT state,reason_code FROM calls WHERE call_id=? AND organization_id=?", r.ResubmitOf, r.Organization).Scan(&state, &reason); e != nil || state != "failed" || reason != "resubmit_allowed" {
@@ -266,7 +269,7 @@ func (s *Service) Submit(ctx context.Context, r Request) (Call, error) {
 		if source == "" {
 			source = "image-mcp"
 		}
-		_, e = t.Exec(`INSERT INTO calls(call_id,organization_id,idempotency_key,request_hash,domain_task_id,project_id,user_id,source,account_id,account_pinned,requested_account,capability_id,model_id,speed,state,budget_estimate,params_json,validation_run,resubmit_of,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,'queued',?,?,?,?,?)`, id, r.Organization, r.Key, hash, r.Task, r.Project, r.User, source, a.ID, r.Account != nil, r.Account, r.Capability, r.Model, r.Parameters["speed"], estimate, string(b), r.Validation, resubmit, store.Stamp())
+		_, e = t.Exec(`INSERT INTO calls(call_id,organization_id,idempotency_key,request_hash,domain_task_id,project_id,user_id,source,account_id,account_pinned,requested_account,capability_id,model_id,speed,state,budget_limit,budget_estimate,params_json,validation_run,resubmit_of,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,'queued',?,?,?,?,?,?)`, id, r.Organization, r.Key, hash, r.Task, r.Project, r.User, source, a.ID, r.Account != nil, r.Account, r.Capability, r.Model, r.Parameters["speed"], r.BudgetLimit, estimate, string(b), r.Validation, resubmit, store.Stamp())
 		if e != nil {
 			return e
 		}

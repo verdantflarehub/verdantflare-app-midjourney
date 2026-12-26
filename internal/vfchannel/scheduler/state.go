@@ -2,6 +2,8 @@ package scheduler
 
 import (
 	"encoding/json"
+	"fmt"
+	"math/big"
 	"time"
 )
 
@@ -89,4 +91,48 @@ func (t *Throttle) Result(status int) {
 		t.Penalty /= 2
 		t.Consecutive = 0
 	}
+}
+
+func Budget(limit, unit, estimate, upper string) (string, error) {
+	if limit != "" && unit != "gpu_minutes" {
+		return "", fmt.Errorf("invalid_field")
+	}
+	parse := func(v string) (*big.Rat, error) {
+		for _, c := range v {
+			if (c < '0' || c > '9') && c != '.' {
+				return nil, fmt.Errorf("invalid_field")
+			}
+		}
+		n, ok := new(big.Rat).SetString(v)
+		if !ok || n.Sign() < 0 {
+			return nil, fmt.Errorf("invalid_field")
+		}
+		return n, nil
+	}
+	var cap *big.Rat
+	if limit != "" {
+		var err error
+		cap, err = parse(limit)
+		if err != nil {
+			return "", err
+		}
+		if cap.Sign() == 0 {
+			return "", fmt.Errorf("quota_exhausted")
+		}
+	}
+	value := estimate
+	if value == "" && cap != nil {
+		value = upper
+	}
+	if value == "" {
+		return "", fmt.Errorf("cost_unknown")
+	}
+	n, err := parse(value)
+	if err != nil {
+		return "", err
+	}
+	if cap != nil && n.Cmp(cap) > 0 {
+		return "", fmt.Errorf("quota_exhausted")
+	}
+	return value, nil
 }

@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"image"
 	"image/png"
@@ -94,8 +93,7 @@ func TestEditRequiresOneSourceBeforeUpload(t *testing.T) {
 	for _, inputs := range [][]server.Input{nil, {{Role: "image_prompt"}}, {{Role: "source"}, {Role: "source", Ordinal: 1}}} {
 		r := server.Request{Model: "midjourney-v8.2", Capability: "mj.v8_2.edit", Parameters: map[string]any{"prompt": "light"}, Inputs: inputs}
 		_, status, err := (Worker{}).Submit(context.Background(), r)
-		var rej *server.SubmitRejection
-		if status != 422 || !errors.As(err, &rej) || rej.Reason != server.ReasonLocalValidationRejected {
+		if status != 422 || err != nil {
 			t.Fatalf("inputs=%v status=%d err=%v", inputs, status, err)
 		}
 	}
@@ -126,15 +124,14 @@ func TestSelectWithReference(t *testing.T) {
 				Parameters: map[string]any{"mode": "inpaint", "speed": "fast", "prompt": "match face"},
 				Inputs:     []server.Input{{Role: "source", Bytes: encode(12, 90)}, {Role: "mask", Ordinal: 1, Bytes: tc.mask}, {Role: "image_prompt", Ordinal: 2, Bytes: encode(42, 43)}}}
 			_, code, err := w.Submit(context.Background(), r)
+			if err != nil {
+				t.Fatal(err)
+			}
 			if !tc.valid {
-				var rej *server.SubmitRejection
-				if code != 422 || page.uploads != 0 || !errors.As(err, &rej) || rej.Reason != server.ReasonLocalValidationRejected {
+				if code != 422 || page.uploads != 0 {
 					t.Fatalf("unexpected %d uploads %d", code, page.uploads)
 				}
 				return
-			}
-			if err != nil {
-				t.Fatal(err)
 			}
 			if page.verb != "edit_diffusion" || page.editor != true || page.selected != true || page.parent != nil || code != 200 || page.images != 0 || page.uploads != 2 || page.prompt != "match face --ar 2:1 --edit https://example.org/1 https://example.org/2 --v 8.2" {
 				t.Fatalf("%d %+v", code, page)
