@@ -92,6 +92,28 @@ const statusJSON = `[{"id":"786ca9a7-380f-49bf-a3af-877d3ce97b1e","job_type":"v7
   "published":true,"liked_by_user":false,"user_id":"00000000","current_status":"completed",
   "video_segments":null,"parent_grid":null,"parent_id":null}]`
 
+func TestFlaggedSubmitReceipt(t *testing.T) {
+	const assigned = `{"softban":true,"job_id":"786ca9a7-380f-49bf-a3af-877d3ce97b1e"}`
+	jobs, err := ParseSubmitResponse([]byte(`{"success":[` + assigned + `]}`))
+	if err != nil || len(jobs) != 1 || !jobs[0].Softban || jobs[0].Status.OK() {
+		t.Fatalf("expected flagged pending job: %+v %v", jobs, err)
+	}
+	for _, raw := range []string{
+		`{"success":[{"softban":true}]}`,
+		`{"success":[{"softban":true,"job_id":"00000000-0000-0000-0000-000000000000"}]}`,
+		`{"success":[` + assigned + `],"failure":[{"reason":"rejected"}]}`,
+	} {
+		var rejection *SubmitRejectedError
+		if _, err := ParseSubmitResponse([]byte(raw)); !errors.As(err, &rejection) {
+			t.Fatalf("expected rejection: %v", err)
+		}
+	}
+	var rejection *SubmitRejectedError
+	if _, err := ParseSubmitResponse([]byte(`{"success":[` + assigned + `,` + assigned + `]}`)); err == nil || errors.As(err, &rejection) {
+		t.Fatalf("expected ambiguous receipt: %v", err)
+	}
+}
+
 func TestParseJobStatus(t *testing.T) {
 	jobs, err := ParseJobStatus([]byte(statusJSON))
 	if err != nil {

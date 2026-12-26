@@ -259,6 +259,9 @@ func (w Worker) Poll(ctx context.Context, id string) (string, error) {
 	if j.Status.OK() {
 		return "succeeded", nil
 	}
+	if j.Status == mjapi.StatusModerated {
+		return "moderated", nil
+	}
 	if j.Status.Terminal() {
 		return "failed", nil
 	}

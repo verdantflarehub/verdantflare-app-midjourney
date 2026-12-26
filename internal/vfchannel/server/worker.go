@@ -180,8 +180,12 @@ func (s *Service) StepAccount(ctx context.Context, account string, w Worker) err
 			if err != nil {
 				continue
 			}
-			if state == "failed" {
-				if err = s.failRunning(ctx, c, "provider_failed"); err != nil {
+			if state == "failed" || state == "moderated" {
+				reason := "provider_failed"
+				if state == "moderated" {
+					reason = ReasonPromptModerationRejected
+				}
+				if err = s.failRunning(ctx, c, reason); err != nil {
 					return err
 				}
 				continue

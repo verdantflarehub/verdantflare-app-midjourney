@@ -64,6 +64,38 @@ func TestV9ImageWeight(t *testing.T) {
 }
 
 func (w *fakeWorker) VerifyJob(context.Context, string) error { return nil }
+
+type terminalWorker struct {
+	fakeWorker
+	state string
+}
+
+func (w *terminalWorker) Poll(context.Context, string) (string, error) { return w.state, nil }
+
+func TestAcceptedJobFailure(t *testing.T) {
+	for terminal, reason := range map[string]string{"moderated": ReasonPromptModerationRejected, "failed": "provider_failed"} {
+		t.Run(terminal, func(t *testing.T) {
+			s := fixture(t)
+			s.Root = t.TempDir()
+			w := &terminalWorker{state: terminal}
+			ctx := t.Context()
+			c, err := s.Submit(ctx, request(terminal))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for range 3 {
+				if err := s.StepAccount(ctx, "default", w); err != nil {
+					t.Fatal(err)
+				}
+			}
+			c, err = s.Get(ctx, c.ID, false)
+			if err != nil || c.State != "failed" || c.Reason != reason || c.Job != "job" || c.Accepted == nil || !*c.Accepted || w.submits.Load() != 1 || w.downloads.Load() != 0 {
+				t.Fatal(c, err)
+			}
+		})
+	}
+}
+
 func TestWorkerDurableResultAndRecovery(t *testing.T) {
 	s := fixture(t)
 	s.Root = t.TempDir()

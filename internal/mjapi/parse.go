@@ -3,6 +3,8 @@ package mjapi
 import (
 	"encoding/json"
 	"fmt"
+
+	"github.com/google/uuid"
 )
 
 // CDNBase is the public, unauthenticated result CDN.
@@ -223,8 +225,8 @@ func (e *SubmitRejectedError) Error() string {
 	return fmt.Sprintf("submit-jobs failed: %s", e.Message)
 }
 
-// ParseSubmitResponse maps a /api/submit-jobs response to jobs. It returns a
-// *SubmitRejectedError if the server reported any failure or softban.
+// ParseSubmitResponse reports admission only. A softban flag on an assigned
+// job does not establish its terminal status; follow that job without resubmitting.
 func ParseSubmitResponse(raw []byte) ([]Job, error) {
 	var e submitEnvelope
 	if err := json.Unmarshal(raw, &e); err != nil {
@@ -239,7 +241,13 @@ func ParseSubmitResponse(raw []byte) ([]Job, error) {
 	jobs := make([]Job, 0, len(e.Success))
 	for _, s := range e.Success {
 		if s.Softban {
-			return nil, &SubmitRejectedError{Kind: "softban", JobID: s.JobID}
+			if len(e.Success) != 1 {
+				return nil, fmt.Errorf("ambiguous submit-jobs receipt")
+			}
+			id, err := uuid.Parse(s.JobID)
+			if err != nil || len(s.JobID) != 36 || id == uuid.Nil {
+				return nil, &SubmitRejectedError{Kind: "softban", JobID: s.JobID}
+			}
 		}
 		jobs = append(jobs, Job{
 			ID:         JobID(s.JobID),
@@ -252,6 +260,7 @@ func ParseSubmitResponse(raw []byte) ([]Job, error) {
 			ParentID:   s.Meta.ParentID,
 			ParentGrid: s.Meta.ParentGrid,
 			IsQueued:   s.IsQueued,
+			Softban:    s.Softban,
 		})
 	}
 	return jobs, nil
