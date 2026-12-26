@@ -85,7 +85,7 @@ func (s *Service) claimAccount(ctx context.Context, id, account string, now time
 		if e = store.SavePause(t, a); e != nil {
 			return e
 		}
-		r, e := t.Exec("UPDATE calls SET state='submitting',submitted_at=?,revision=revision+1 WHERE call_id=? AND state='queued' AND revision=?", now.UTC().Format(time.RFC3339Nano), id, c.Revision)
+		r, e := t.Exec("UPDATE calls SET state='submitting',submitted_at=?,revision=revision+1 WHERE call_id=? AND state='queued' AND budget_limit='' AND revision=?", now.UTC().Format(time.RFC3339Nano), id, c.Revision)
 		if e = store.CheckCAS(r, e); e != nil {
 			return e
 		}

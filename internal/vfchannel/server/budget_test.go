@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func budgetPost(t *testing.T, s *Service, path, body, org string, status int) map[string]any {
@@ -101,5 +102,108 @@ func TestUnknownEstimateAndPriorReceipt(t *testing.T) {
 	r.Parameters["prompt"] = "changed"
 	if _, err = s.Submit(ctx, r); err == nil || err.Error() != "idempotency_conflict" {
 		t.Fatal(err)
+	}
+}
+
+func TestLegacyQueueRecoveryDoesNotSubmit(t *testing.T) {
+	ctx := context.Background()
+	for _, restart := range []bool{true, false} {
+		s := fixture(t)
+		s.Root = t.TempDir()
+		r := request("legacy")
+		r.Parameters["speed"] = "fast"
+		first, err := s.Submit(ctx, r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		limit := "1.5"
+		old, err := requestHash(r, &limit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = s.Store.DB.Exec("UPDATE calls SET budget_limit=?,budget_estimate='1',request_hash=? WHERE call_id=?", limit, old, first.ID); err != nil {
+			t.Fatal(err)
+		}
+		if restart {
+			if err = s.Store.Recover(ctx); err != nil {
+				t.Fatal(err)
+			}
+		}
+		w := &fakeWorker{}
+		if err = s.StepAccount(ctx, "default", w); err != nil {
+			t.Fatal(err)
+		}
+		if w.submits.Load() != 0 {
+			t.Fatalf("legacy order submitted, restart=%v", restart)
+		}
+		if err = s.Store.Recover(ctx); err != nil {
+			t.Fatal(err)
+		}
+		replay, err := s.Submit(ctx, r)
+		if err != nil || replay.ID != first.ID || replay.State != "failed" || replay.Accepted == nil || *replay.Accepted || replay.Reason != "unsupported_parameter" || replay.Revision != first.Revision+1 {
+			t.Fatal(replay, err)
+		}
+		if replay.Field != "budget_limit" || !strings.Contains(replay.Message, "Update") {
+			t.Fatal(replay)
+		}
+		var intact bool
+		if err = s.Store.DB.QueryRow("SELECT budget_limit=? AND budget_estimate='1' AND request_hash=? AND submitted_at IS NULL AND finished_at IS NOT NULL FROM calls WHERE call_id=?", limit, old, first.ID).Scan(&intact); err != nil || !intact {
+			t.Fatal(intact, err)
+		}
+		// A fresh order can use the account immediately. The retired request did not consume a slot.
+		if _, err = s.Submit(ctx, request("new")); err != nil {
+			t.Fatal(err)
+		}
+		if err = s.StepAccount(ctx, "default", w); err != nil || w.submits.Load() != 1 {
+			t.Fatal(err, w.submits.Load())
+		}
+	}
+}
+
+func TestRecoveryPreservesLegacySubmissionEvidence(t *testing.T) {
+	ctx := context.Background()
+	s := fixture(t)
+	for _, tc := range []struct {
+		state                   string
+		accepted                any
+		job, reason, settlement string
+	}{
+		{"acceptance_unknown", nil, "", "submit_unknown", ""},
+		{"running", 1, "remote", "", ""},
+		{"succeeded", 1, "complete", "", "0.75"},
+		{"failed", 0, "", "provider_submit_rejected", ""},
+		{"queued", nil, "", "", ""},
+		{"submitting", nil, "", "", ""},
+	} {
+		first, err := s.Submit(ctx, request(tc.state))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = s.Store.DB.Exec(`UPDATE calls SET budget_limit='1',state=?,accepted=?,provider_job_id=?,
+			reason_code=?,settlement_amount=?,submitted_at=created_at WHERE call_id=?`,
+			tc.state, tc.accepted, tc.job, tc.reason, tc.settlement, first.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = s.Store.Recover(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if _, err = s.Claim(ctx, first.ID, time.Now()); err == nil {
+			t.Fatal("reclaimed", tc.state)
+		}
+		want, reason, rev := tc.state, tc.reason, first.Revision
+		if want == "submitting" {
+			want, reason, rev = "acceptance_unknown", "restart_during_submit", rev+1
+		}
+		got, err := s.Get(ctx, first.ID, false)
+		if err != nil || got.State != want || got.Reason != reason || got.Job != tc.job || got.Field != "" || got.Revision != rev {
+			t.Fatal(tc.state, got, err)
+		}
+		var preserved bool
+		err = s.Store.DB.QueryRow(`SELECT budget_limit='1' AND accepted IS ? AND settlement_amount=? AND submitted_at=created_at
+			FROM calls WHERE call_id=?`, tc.accepted, tc.settlement, first.ID).Scan(&preserved)
+		if err != nil || !preserved {
+			t.Fatal(tc.state, err)
+		}
 	}
 }

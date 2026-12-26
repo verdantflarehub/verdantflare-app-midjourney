@@ -51,6 +51,8 @@ type Call struct {
 	Accepted *bool          `json:"accepted"`
 	State    string         `json:"state"`
 	Reason   string         `json:"reason_code"`
+	Field    string         `json:"field,omitempty"`
+	Message  string         `json:"message,omitempty"`
 	Job      string         `json:"provider_job_id,omitempty"`
 	Revision int64          `json:"revision"`
 	Outputs  []media.Output `json:"outputs"`
@@ -117,12 +119,17 @@ func requestHash(r Request, legacyLimit *string) (string, error) {
 func ReadCall(t *store.Tx, where string, args ...any) (Call, error) {
 	c := Call{Schema: 1, Outputs: []media.Output{}}
 	var accepted sql.NullBool
-	e := t.Row("SELECT call_id,account_id,account_pinned,accepted,state,reason_code,provider_job_id,revision FROM calls WHERE "+where, args...).Scan(&c.ID, &c.Account, &c.Pinned, &accepted, &c.State, &c.Reason, &c.Job, &c.Revision)
+	var legacyLimit bool
+	e := t.Row("SELECT call_id,account_id,account_pinned,accepted,state,reason_code,provider_job_id,revision,budget_limit<>'' FROM calls WHERE "+where, args...).Scan(&c.ID, &c.Account, &c.Pinned, &accepted, &c.State, &c.Reason, &c.Job, &c.Revision, &legacyLimit)
 	if e != nil {
 		return c, e
 	}
 	if accepted.Valid {
 		c.Accepted = &accepted.Bool
+	}
+	if legacyLimit && c.Reason == "unsupported_parameter" && c.State == "failed" && accepted.Valid && !accepted.Bool {
+		c.Field = "budget_limit"
+		c.Message = "Update the client before submitting."
 	}
 	rows, e := t.Query("SELECT idx,kind,mime,width,height,sha256,path FROM call_outputs WHERE call_id=? ORDER BY idx", c.ID)
 	if e != nil {
