@@ -17,12 +17,14 @@ import (
 )
 
 type Capability struct {
-	ID         string         `json:"capability_id" yaml:"capability_id"`
-	Type       string         `json:"type" yaml:"type"`
-	Model      string         `json:"model_id" yaml:"model_id"`
-	Operation  string         `json:"operation" yaml:"operation"`
-	Parameters map[string]any `json:"parameter_schema" yaml:"parameter_schema"`
-	State      string         `json:"execution_state" yaml:"execution_state"`
+	ID          string         `json:"capability_id" yaml:"capability_id"`
+	Type        string         `json:"type" yaml:"type"`
+	Model       string         `json:"model_id" yaml:"model_id"`
+	DisplayName string         `json:"display_name,omitempty" yaml:"-"`
+	CardTitle   string         `json:"card_title,omitempty" yaml:"-"`
+	Operation   string         `json:"operation" yaml:"operation"`
+	Parameters  map[string]any `json:"parameter_schema" yaml:"parameter_schema"`
+	State       string         `json:"execution_state" yaml:"execution_state"`
 }
 type Catalog struct {
 	Schema       int            `json:"schema_version" yaml:"schema_version"`
@@ -73,7 +75,14 @@ func Load(path, validation string) (*Catalog, error) {
 		return nil, fmt.Errorf("invalid channel catalog")
 	}
 	seen := map[string]bool{}
-	for _, cap := range c.Capabilities {
+	titles := map[string]string{
+		"midjourney-v9":     "Midjourney v9",
+		"midjourney-v8.2":   "Midjourney v8.2",
+		"midjourney-niji-8": "Midjourney Niji 8",
+	}
+	for i, cap := range c.Capabilities {
+		c.Capabilities[i].DisplayName = titles[cap.Model]
+		c.Capabilities[i].CardTitle = titles[cap.Model]
 		if seen[cap.ID] || cap.Type != "image" || cap.Parameters["type"] != "object" {
 			return nil, fmt.Errorf("invalid capability")
 		}
