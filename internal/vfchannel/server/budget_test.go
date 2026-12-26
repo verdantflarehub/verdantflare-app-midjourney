@@ -57,11 +57,13 @@ func TestBudgetReadOnly(t *testing.T) {
 	if v["amount"] != nil || v["reason"] != "default_speed_unknown" {
 		t.Fatal(v)
 	}
-	for _, field := range []string{"budget_limit", "budget_unit", "price_ceiling"} {
-		r := budgetPost(t, s, "/v1/calls", `{"`+field+`":null}`, "org", 422)
-		e := r["error"].(map[string]any)
-		if e["code"] != "unsupported_parameter" || e["field"] != field {
-			t.Fatal(e)
+	for _, field := range []string{"budget_limit", "budget_unit", "price_ceiling", "budget_per_call", "total_budget", "points", "platform_points"} {
+		for _, body := range []string{`{"` + field + `":null}`, `{"parameters":{"` + field + `":0}}`} {
+			r := budgetPost(t, s, "/v1/calls", body, "org", 422)
+			e := r["error"].(map[string]any)
+			if e["code"] != "unsupported_parameter" || e["field"] != field || e["message"] == nil || r["accepted"] != false {
+				t.Fatal(e)
+			}
 		}
 	}
 	var count int

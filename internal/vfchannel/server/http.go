@@ -119,9 +119,13 @@ func (s *Service) Execution(a Auth) http.Handler {
 	mux.HandleFunc("POST /v1/calls", func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
 			Request
-			Limit   json.RawMessage `json:"budget_limit"`
-			Unit    json.RawMessage `json:"budget_unit"`
-			Ceiling json.RawMessage `json:"price_ceiling"`
+			Limit        json.RawMessage `json:"budget_limit"`
+			Unit         json.RawMessage `json:"budget_unit"`
+			Ceiling      json.RawMessage `json:"price_ceiling"`
+			PerCall      json.RawMessage `json:"budget_per_call"`
+			Total        json.RawMessage `json:"total_budget"`
+			Points       json.RawMessage `json:"points"`
+			LegacyPoints json.RawMessage `json:"platform_points"`
 		}
 		d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 90<<20))
 		d.DisallowUnknownFields()
@@ -132,10 +136,20 @@ func (s *Service) Execution(a Auth) http.Handler {
 		for _, old := range []struct {
 			field string
 			value json.RawMessage
-		}{{"budget_limit", body.Limit}, {"budget_unit", body.Unit}, {"price_ceiling", body.Ceiling}} {
+		}{
+			{"budget_limit", body.Limit}, {"budget_unit", body.Unit}, {"price_ceiling", body.Ceiling},
+			{"budget_per_call", body.PerCall}, {"total_budget", body.Total},
+			{"points", body.Points}, {"platform_points", body.LegacyPoints},
+		} {
 			field := old.field
 			if _, nested := body.Parameters[field]; old.value != nil || nested {
-				JSON(w, 422, map[string]any{"schema_version": 1, "error": map[string]string{"code": "unsupported_parameter", "field": field}})
+				JSON(w, 422, map[string]any{
+					"schema_version": 1, "accepted": false,
+					"error": map[string]string{
+						"code": "unsupported_parameter", "field": field,
+						"message": "Update the client before submitting.",
+					},
+				})
 				return
 			}
 		}
