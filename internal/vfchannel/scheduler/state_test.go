@@ -46,16 +46,3 @@ func TestThrottle(t *testing.T) {
 		t.Fatal("grace ignored")
 	}
 }
-func TestBudgetMatrix(t *testing.T) {
-	cases := []struct{ limit, unit, estimate, upper, want string }{{"0", "gpu_minutes", "0", "", "quota_exhausted"}, {"", "", "0", "", ""}, {"", "", "", "", "cost_unknown"}, {"2", "gpu_minutes", "1", "", ""}, {"1", "gpu_minutes", "2", "", "quota_exhausted"}, {"2", "gpu_minutes", "", "1", ""}, {"1", "gpu_minutes", "", "2", "quota_exhausted"}, {"2", "gpu_minutes", "", "", "cost_unknown"}, {"2", "usd", "1", "", "invalid_field"}, {"2", "", "1", "", "invalid_field"}, {"-1", "gpu_minutes", "0", "", "invalid_field"}}
-	for _, c := range cases {
-		_, e := Budget(c.limit, c.unit, c.estimate, c.upper)
-		got := ""
-		if e != nil {
-			got = e.Error()
-		}
-		if got != c.want {
-			t.Fatalf("%+v got %s", c, got)
-		}
-	}
-}

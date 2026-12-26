@@ -7,7 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ehmo/mj/internal/mjapi"
 	"github.com/ehmo/mj/internal/mjclient"
 	"github.com/ehmo/mj/internal/vfchannel/server"
 )
@@ -15,21 +14,13 @@ import (
 const receiptID = "786ca9a7-380f-49bf-a3af-877d3ce97b1e"
 
 type receiptPage struct {
-	capturePage
-	calls  int
+	submitPage
 	result string
 }
 
-func (p *receiptPage) Account(context.Context) (mjapi.Account, error) {
-	return mjapi.Account{UserID: "test", CanRelax: true}, nil
-}
 func (p *receiptPage) Fetch(ctx context.Context, req mjclient.FetchReq) (mjclient.FetchRes, error) {
 	if !strings.HasSuffix(req.URL, "/api/job-status") {
-		p.calls++
-		if _, err := p.capturePage.Fetch(ctx, req); err != nil {
-			return mjclient.FetchRes{}, err
-		}
-		return mjclient.FetchRes{StatusCode: 200, Body: []byte(`{"success":[{"job_id":"` + receiptID + `","softban":true}],"failure":[]}`)}, nil
+		return p.submitPage.Fetch(ctx, req)
 	}
 	var query struct{ JobIDs []string }
 	if json.Unmarshal(req.Body, &query) != nil || len(query.JobIDs) != 1 || query.JobIDs[0] != receiptID {
@@ -41,7 +32,7 @@ func (p *receiptPage) Fetch(ctx context.Context, req mjclient.FetchReq) (mjclien
 func TestEditReceiptTracksOriginalJob(t *testing.T) {
 	for _, styles := range []int{0, 2} {
 		t.Run(fmt.Sprintf("styles=%d", styles), func(t *testing.T) {
-			p := &receiptPage{}
+			p := &receiptPage{submitPage: submitPage{status: 200, body: `{"success":[{"job_id":"` + receiptID + `","softban":true}],"failure":[]}`}}
 			w := Worker{Client: mjclient.NewWithConn(p, mjclient.Config{NoSubmitRetry: true})}
 			r := server.Request{Capability: "mj.v8_2.edit", Model: "midjourney-v8.2", Parameters: map[string]any{"prompt": "refine rain texture", "speed": "relax", "ar": "16:9", "raw": true, "stylize": 40}, Inputs: []server.Input{{Role: "source"}}}
 			if styles == 2 {

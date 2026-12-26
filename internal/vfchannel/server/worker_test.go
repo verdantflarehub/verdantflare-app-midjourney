@@ -193,6 +193,7 @@ func TestWorkerExplicitRejectDoesNotBlockAccount(t *testing.T) {
 		submitErr  error
 		wantReason string
 	}{
+		{name: "local", submitErr: &SubmitRejection{Reason: ReasonLocalValidationRejected}, wantReason: ReasonLocalValidationRejected},
 		{name: "generic-422", submitErr: nil, wantReason: ReasonSubmitRejected},
 		{name: "prompt-moderation", submitErr: &SubmitRejection{Reason: ReasonPromptModerationRejected}, wantReason: ReasonPromptModerationRejected},
 		{name: "provider-failure", submitErr: &SubmitRejection{Reason: ReasonProviderSubmitRejected}, wantReason: ReasonProviderSubmitRejected},
@@ -226,5 +227,26 @@ func TestWorkerExplicitRejectDoesNotBlockAccount(t *testing.T) {
 				t.Fatalf("account should not be blocked with submission_unknown after explicit 422 reject: %s", pauseJSON)
 			}
 		})
+	}
+}
+
+func TestWorkerUncertainSubmitNeverResubmits(t *testing.T) {
+	for _, w := range []*fakeWorker{{status: 408}, {status: 503}, {err: errors.New("connection lost")}} {
+		s := fixture(t)
+		s.Root = t.TempDir()
+		ctx := t.Context()
+		c, err := s.Submit(ctx, request("uncertain"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for range 2 {
+			if err = s.StepAccount(ctx, "default", w); err != nil {
+				t.Fatal(err)
+			}
+		}
+		c, err = s.Get(ctx, c.ID, false)
+		if err != nil || c.State != "acceptance_unknown" || c.Accepted != nil || c.Reason != "submit_unknown" || w.submits.Load() != 1 {
+			t.Fatalf("status=%d calls=%d result=%+v err=%v", w.status, w.submits.Load(), c, err)
+		}
 	}
 }

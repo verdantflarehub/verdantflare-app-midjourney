@@ -120,6 +120,15 @@ func executable(c Capability) bool {
 	}
 	return false
 }
+func (c *Catalog) SupportsQuote(model, capability string) bool {
+	for _, entry := range c.Capabilities {
+		if entry.ID == capability && entry.Model == model && executable(entry) {
+			return true
+		}
+	}
+	return false
+}
+
 func (c *Catalog) Gate(t *store.Tx, r server.Request) error {
 	denied := func() error { return &server.Error{Code: "capability_not_supported", Status: 422} }
 	for _, cap := range c.Capabilities {
