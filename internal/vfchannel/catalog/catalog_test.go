@@ -124,3 +124,34 @@ func TestValidationQuotaConcurrentAndRestart(t *testing.T) {
 		t.Fatal("edit without inputs must be rejected")
 	}
 }
+
+func TestQuoteModels(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "channel.yaml")
+	raw := `schema_version: 1
+channel_id: midjourney
+capabilities:
+ - capability_id: mj.v9.generate
+   type: image
+   model_id: midjourney-v9
+   operation: image.generate
+   execution_state: enabled
+   parameter_schema: {type: object, properties: {speed: {enum: [fast, relax]}}}
+ - capability_id: mj.v8_2.inpaint
+   type: image
+   model_id: midjourney-v8.2
+   operation: image.inpaint
+   execution_state: adapter_connected_unverified
+   parameter_schema: {type: object, properties: {speed: {enum: [fast]}}}
+`
+	if err := os.WriteFile(path, []byte(raw), 0600); err != nil {
+		t.Fatal(err)
+	}
+	c, err := Load(path, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	items := c.QuoteModels("image.generate")
+	if len(items) != 1 || len(items[0].Speeds) != 2 || len(c.QuoteModels("image.inpaint")) != 0 {
+		t.Fatal(items)
+	}
+}

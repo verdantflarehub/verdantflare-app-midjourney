@@ -120,6 +120,28 @@ func executable(c Capability) bool {
 	}
 	return false
 }
+func (c *Catalog) QuoteModels(operation string) []server.QuoteModel {
+	rows := []server.QuoteModel{}
+	for _, cap := range c.Capabilities {
+		if cap.State != "enabled" || cap.Operation != operation || !executable(cap) {
+			continue
+		}
+		props, _ := cap.Parameters["properties"].(map[string]any)
+		speed, _ := props["speed"].(map[string]any)
+		options, _ := speed["enum"].([]any)
+		var speeds []string
+		for _, v := range options {
+			if name, ok := v.(string); ok && (name == "relax" || name == "fast" || name == "turbo") && !slices.Contains(speeds, name) {
+				speeds = append(speeds, name)
+			}
+		}
+		if len(speeds) > 0 {
+			rows = append(rows, server.QuoteModel{Model: cap.Model, Capability: cap.ID, Speeds: speeds})
+		}
+	}
+	return rows
+}
+
 func (c *Catalog) SupportsQuote(model, capability string) bool {
 	for _, entry := range c.Capabilities {
 		if entry.ID == capability && entry.Model == model && executable(entry) {

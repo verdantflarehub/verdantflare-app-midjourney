@@ -67,6 +67,7 @@ type Service struct {
 	Admission      Gate
 	Estimate       func(Request) (string, string)
 	QuoteSupported func(string, string) bool
+	QuoteModels    func(string) []QuoteModel
 	Root           string
 	Catalog        func() any
 	CanRefetch     func(context.Context, string, string) bool

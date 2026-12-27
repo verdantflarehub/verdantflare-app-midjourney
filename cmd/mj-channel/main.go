@@ -113,6 +113,7 @@ func run() error {
 		}
 		service.Admission = cat.Gate
 		service.QuoteSupported = cat.SupportsQuote
+		service.QuoteModels = cat.QuoteModels
 		service.Catalog = cat.Document
 	}
 	runtime, err := newRuntime(service, max, root, "/run/midjourney", "/opt/camoufox/venv", admin.Proxy)

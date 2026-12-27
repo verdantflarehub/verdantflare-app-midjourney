@@ -207,3 +207,45 @@ func TestRecoveryPreservesLegacySubmissionEvidence(t *testing.T) {
 		}
 	}
 }
+
+func TestBudgetJobs(t *testing.T) {
+	s := fixture(t)
+	s.QuoteModels = func(op string) []QuoteModel {
+		if op != "image.generate" {
+			return nil
+		}
+		return []QuoteModel{{"midjourney-v9", "mj.v9.generate", []string{"fast", "turbo", "relax"}}}
+	}
+	s.Estimate = func(req Request) (string, string) {
+		if req.Parameters["speed"] == "fast" {
+			return "0.75", "1.5"
+		}
+		return "", "3.0"
+	}
+	const path = "/v1/budget"
+	const start = `{"action":"quote","operation":"image.generate","count":3,"model_id":"midjourney-v9","spec":`
+	list := budgetPost(t, s, path, `{"action":"list","operation":"image.generate"}`, "org", 200)
+	if len(list["models"].([]any)) != 1 || list["source"] != "midjourney" {
+		t.Fatal(list)
+	}
+	for _, tc := range []struct {
+		spec   string
+		amount any
+		status string
+	}{
+		{`{}`, "2.25", "estimated"}, {`{"speed":"relax","stealth":true}`, "0", "estimated"}, {`{"speed":"turbo"}`, nil, "unknown"},
+	} {
+		got := budgetPost(t, s, path, start+tc.spec+"}", "org", 200)
+		if got["status"] != tc.status || got["amount"] != tc.amount || got["count"] != float64(3) || got["unit"] != "gpu_minutes" || len(got) != 8 {
+			t.Fatal(got)
+		}
+	}
+	for _, spec := range []string{`{"speed":null}`, `{"stealth":null}`, `{"speed":"fast","speed":"relax"}`, `{"prompt":"x"}`, `null`} {
+		budgetPost(t, s, path, start+spec+"}", "org", 422)
+	}
+	budgetPost(t, s, path, strings.Replace(start, "3", "0", 1)+"{}}", "org", 422)
+	s.Ready = func(string) bool { return false }
+	if got := budgetPost(t, s, path, start+"{}}", "org", 200); got["reason"] != "default_speed_unknown" {
+		t.Fatal(got)
+	}
+}
