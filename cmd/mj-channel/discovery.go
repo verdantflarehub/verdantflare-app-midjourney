@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"github.com/ehmo/mj"
 	"github.com/ehmo/mj/internal/vfchannel/discovery"
 	"github.com/ehmo/mj/internal/vfchannel/store"
 	"os"
@@ -79,7 +80,7 @@ func (r *channelRuntime) discovery(ctx context.Context) error {
 				}
 				raw, _ := json.Marshal(catalog)
 				hash := sha256.Sum256(raw)
-				value := map[string]any{"schema_version": 1, "channel_id": "midjourney", "version": "0.1.0", "execution_url": address, "service_identity": "midjourney", "generation": generation, "capabilities": discoveryCapabilities(catalog), "capabilities_digest": hex.EncodeToString(hash[:]), "state": state}
+				value := map[string]any{"schema_version": 1, "channel_id": "midjourney", "version": mj.Version(), "execution_url": address, "service_identity": "midjourney", "generation": generation, "capabilities": discoveryCapabilities(catalog), "capabilities_digest": hex.EncodeToString(hash[:]), "state": state}
 				if lease.PublishRegistration(ctx, value, "/verdantflare/channels/v1/"+scope+"/midjourney/status", state) == nil {
 					last = state
 				}

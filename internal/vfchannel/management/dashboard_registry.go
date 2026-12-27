@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"github.com/ehmo/mj"
 	"net/http"
 	"strings"
 )
@@ -24,7 +25,7 @@ func dashboardDocuments() ([]byte, []byte) {
 	}
 	index, _ := json.Marshal(map[string]any{"schemaVersion": 1, "files": files})
 	declaration, _ := json.Marshal(map[string]any{
-		"schemaVersion": 1, "appId": "midjourney", "appVersion": "0.1.55",
+		"schemaVersion": 1, "appId": "midjourney", "appVersion": mj.Version(),
 		"dashboard": map[string]any{
 			"entryRef": "dashboard/index.html", "artifactDigest": "sha256:" + dashboardDigest(index),
 			"adapter": "wujie", "sdkMajor": 1, "minimumSdkVersion": "1.2.0",
