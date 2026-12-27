@@ -119,13 +119,19 @@ func (s *Service) Execution(a Auth) http.Handler {
 	mux.HandleFunc("POST /v1/calls", func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
 			Request
-			Limit        json.RawMessage `json:"budget_limit"`
-			Unit         json.RawMessage `json:"budget_unit"`
-			Ceiling      json.RawMessage `json:"price_ceiling"`
-			PerCall      json.RawMessage `json:"budget_per_call"`
-			Total        json.RawMessage `json:"total_budget"`
-			Points       json.RawMessage `json:"points"`
-			LegacyPoints json.RawMessage `json:"platform_points"`
+			Limit          json.RawMessage `json:"budget_limit"`
+			Unit           json.RawMessage `json:"budget_unit"`
+			Ceiling        json.RawMessage `json:"price_ceiling"`
+			PerCall        json.RawMessage `json:"budget_per_call"`
+			Total          json.RawMessage `json:"total_budget"`
+			Points         json.RawMessage `json:"points"`
+			LegacyPoints   json.RawMessage `json:"platform_points"`
+			Budget         json.RawMessage `json:"budget"`
+			QuoteID        json.RawMessage `json:"quote_id"`
+			Approval       json.RawMessage `json:"approval"`
+			Approved       json.RawMessage `json:"approved"`
+			ApprovalID     json.RawMessage `json:"approval_id"`
+			BudgetApproved json.RawMessage `json:"budget_approved"`
 		}
 		d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 90<<20))
 		d.DisallowUnknownFields()
@@ -140,6 +146,12 @@ func (s *Service) Execution(a Auth) http.Handler {
 			{"budget_limit", body.Limit}, {"budget_unit", body.Unit}, {"price_ceiling", body.Ceiling},
 			{"budget_per_call", body.PerCall}, {"total_budget", body.Total},
 			{"points", body.Points}, {"platform_points", body.LegacyPoints},
+			{"budget", body.Budget},
+			{"quote_id", body.QuoteID},
+			{"approval", body.Approval},
+			{"approved", body.Approved},
+			{"approval_id", body.ApprovalID},
+			{"budget_approved", body.BudgetApproved},
 		} {
 			field := old.field
 			if _, nested := body.Parameters[field]; old.value != nil || nested {
