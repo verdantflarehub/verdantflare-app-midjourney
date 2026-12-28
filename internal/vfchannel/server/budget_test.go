@@ -29,32 +29,39 @@ func budgetPost(t *testing.T, s *Service, path, body, org string, status int) ma
 
 func TestBudgetReadOnly(t *testing.T) {
 	s := fixture(t)
-	s.QuoteSupported = func(m, c string) bool { return m == "midjourney-v8.2" && c == "mj.v8_2.generate" }
+	s.QuoteModels = func(op string) []QuoteModel {
+		if op != "image.generate" {
+			return nil
+		}
+		return []QuoteModel{{"midjourney-v8.2", "mj.v8_2.generate", []string{"fast", "turbo", "relax"}}}
+	}
 	s.Estimate = func(r Request) (string, string) {
 		if r.Parameters["speed"] == "fast" {
 			return "0.75", "1.5"
 		}
 		return "", "3.0"
 	}
-	const base = `{"model_id":"midjourney-v8.2","capability_id":"mj.v8_2.generate"`
+	const path = "/v1/budget"
+	budgetPost(t, s, path, `{"model_id":"midjourney-v8.2","capability_id":"mj.v8_2.generate"}`, "org", 422)
+	const base = `{"action":"quote","operation":"image.generate","model_id":"midjourney-v8.2","count":1,"spec":`
 	for _, tc := range []struct {
-		suffix, speed string
-		amount        any
+		spec   string
+		amount any
 	}{
-		{"}", "fast", "0.75"}, {`,"speed":"relax"}`, "relax", "0"}, {`,"speed":"turbo"}`, "turbo", nil},
+		{`{}`, "0.75"}, {`{"speed":"relax"}`, "0"}, {`{"speed":"turbo"}`, nil},
 	} {
-		v := budgetPost(t, s, "/v1/budget", base+tc.suffix, "org", 200)
-		if len(v) != 4 || v["speed"] != tc.speed || v["amount"] != tc.amount || v["unit"] != "gpu_minutes" || (v["reason"] == nil) != (tc.amount != nil) {
+		v := budgetPost(t, s, path, base+tc.spec+"}", "org", 200)
+		if v["amount"] != tc.amount || v["unit"] != "gpu_minutes" || (v["reason"] == nil) != (tc.amount != nil) {
 			t.Fatal(v)
 		}
 	}
-	budgetPost(t, s, "/v1/budget", base+"}", "other", 403)
-	for _, suffix := range []string{`,"speed":"bad"}`, `,"budget_limit":"1"}`, `,"prompt":"private"}`, "}{}"} {
-		budgetPost(t, s, "/v1/budget", base+suffix, "org", 422)
+	budgetPost(t, s, path, base+"{}}", "other", 403)
+	for _, spec := range []string{`{"speed":"bad"}`, `{"budget_limit":"1"}`, `{"prompt":"private"}`, "{}{}"} {
+		budgetPost(t, s, path, base+spec+"}", "org", 422)
 	}
-	budgetPost(t, s, "/v1/budget", strings.Replace(base, "midjourney-v8.2", "bad", 1)+"}", "org", 422)
+	budgetPost(t, s, path, strings.Replace(base, "midjourney-v8.2", "bad", 1)+"{}}", "org", 422)
 	s.Ready = func(string) bool { return false }
-	v := budgetPost(t, s, "/v1/budget", base+"}", "org", 200)
+	v := budgetPost(t, s, path, base+"{}}", "org", 200)
 	if v["amount"] != nil || v["reason"] != "default_speed_unknown" {
 		t.Fatal(v)
 	}

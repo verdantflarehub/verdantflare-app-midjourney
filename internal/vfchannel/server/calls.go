@@ -59,18 +59,17 @@ type Call struct {
 }
 type Gate func(*store.Tx, Request) error
 type Service struct {
-	mediaMu        sync.RWMutex
-	accountLocks   sync.Map
-	Store          *store.Store
-	Draining       atomic.Bool
-	Ready          func(string) bool
-	Admission      Gate
-	Estimate       func(Request) (string, string)
-	QuoteSupported func(string, string) bool
-	QuoteModels    func(string) []QuoteModel
-	Root           string
-	Catalog        func() any
-	CanRefetch     func(context.Context, string, string) bool
+	mediaMu      sync.RWMutex
+	accountLocks sync.Map
+	Store        *store.Store
+	Draining     atomic.Bool
+	Ready        func(string) bool
+	Admission    Gate
+	Estimate     func(Request) (string, string)
+	QuoteModels  func(string) []QuoteModel
+	Root         string
+	Catalog      func() any
+	CanRefetch   func(context.Context, string, string) bool
 }
 type Error struct {
 	Code, Reason, Account string

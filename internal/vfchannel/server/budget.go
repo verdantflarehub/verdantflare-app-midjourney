@@ -28,14 +28,8 @@ func (s *Service) estimateMinutes(r Request) string {
 	return ""
 }
 
-// One channel job. Image MCP aggregates jobs without sending media or prompts.
+// Only list and quote requests are accepted.
 func (s *Service) budget(w http.ResponseWriter, r *http.Request) {
-	var input struct {
-		Model      string `json:"model_id"`
-		Capability string `json:"capability_id"`
-		Speed      string `json:"speed"`
-		Stealth    bool   `json:"stealth"`
-	}
 	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 8192))
 	if err != nil || r.URL.RawQuery != "" || len(r.Header.Values("X-Caller-Id")) != 1 || len(r.Header.Values("X-Organization-Id")) != 1 || len(r.Header.Values("Authorization")) != 1 {
 		quoteError(w, "invalid_argument", "request")
@@ -46,38 +40,7 @@ func (s *Service) budget(w http.ResponseWriter, r *http.Request) {
 		quoteError(w, "invalid_argument", "request")
 		return
 	}
-	if fields["action"] != nil || fields["operation"] != nil {
-		s.inquiry(w, r, fields)
-		return
-	}
-	d := json.NewDecoder(bytes.NewReader(raw))
-	d.DisallowUnknownFields()
-	if d.Decode(&input) != nil || d.Decode(new(any)) != io.EOF || input.Model == "" || input.Capability == "" {
-		WriteError(w, failure("invalid_field", 422), false)
-		return
-	}
-	if s.QuoteSupported == nil || !s.QuoteSupported(input.Model, input.Capability) {
-		WriteError(w, failure("capability_not_supported", 422), false)
-		return
-	}
-	req := Request{Organization: s.Store.Organization, Model: input.Model, Capability: input.Capability, Parameters: map[string]any{"speed": input.Speed, "stealth": input.Stealth}}
-	speed, err := s.resolveQuoteSpeed(r, req)
-	if err != nil {
-		WriteError(w, err, false)
-		return
-	}
-	if speed == "" {
-		JSON(w, 200, map[string]any{"unit": "gpu_minutes", "amount": nil, "speed": nil, "reason": "default_speed_unknown"})
-		return
-	}
-	req.Parameters["speed"] = speed
-	result := map[string]any{"unit": "gpu_minutes", "amount": nil, "speed": req.Parameters["speed"], "reason": nil}
-	if amount := s.estimateMinutes(req); amount != "" {
-		result["amount"] = amount
-	} else {
-		result["reason"] = "estimate_unavailable"
-	}
-	JSON(w, 200, result)
+	s.inquiry(w, r, fields)
 }
 
 func (s *Service) resolveQuoteSpeed(r *http.Request, req Request) (string, error) {

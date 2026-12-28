@@ -112,7 +112,6 @@ func run() error {
 			return err
 		}
 		service.Admission = cat.Gate
-		service.QuoteSupported = cat.SupportsQuote
 		service.QuoteModels = cat.QuoteModels
 		service.Catalog = cat.Document
 	}
